@@ -70,5 +70,6 @@ WORKDIR /app/apps/api
 USER node
 
 EXPOSE 4000
+STOPSIGNAL SIGTERM
 
 CMD ["node", "dist/main"]

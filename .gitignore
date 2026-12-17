@@ -39,6 +39,7 @@ Thumbs.db
 /uploads/
 /apps/api/uploads/
 /storage/
+/backups/
 
 # Flutter / Dart (Stage D)
 apps/mobile/.dart_tool/

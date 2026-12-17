@@ -35,11 +35,44 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
+  APP_URL = 'http://localhost:3000';
+
+  @IsString()
+  @IsOptional()
   CORS_ORIGINS = 'http://localhost:3000';
 
   @IsString()
   @IsOptional()
+  LOG_FORMAT = 'pretty';
+
+  @IsString()
+  @IsOptional()
+  LOG_LEVEL = 'log';
+
+  @IsString()
+  @IsOptional()
   DATABASE_URL?: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  @IsOptional()
+  DATABASE_POOL_MAX = 10;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  @IsOptional()
+  DATABASE_CONNECT_TIMEOUT_SEC = 10;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  @IsOptional()
+  DATABASE_POOL_TIMEOUT_SEC = 15;
 
   @IsString()
   @IsOptional()
@@ -56,6 +89,14 @@ export class EnvironmentVariables {
   @IsString()
   @IsOptional()
   JWT_REFRESH_EXPIRES_IN = '7d';
+
+  @IsBooleanString()
+  @IsOptional()
+  COOKIE_SECURE = 'false';
+
+  @IsString()
+  @IsOptional()
+  COOKIE_SAMESITE = 'lax';
 
   @Type(() => Number)
   @IsInt()
@@ -113,6 +154,70 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
+  EMAIL_PROVIDER = 'console';
+
+  @IsString()
+  @IsOptional()
+  EMAIL_FROM = 'BOOKBRIDGE <no-reply@bookbridge.local>';
+
+  @IsString()
+  @IsOptional()
+  SMTP_HOST?: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  @IsOptional()
+  SMTP_PORT = 587;
+
+  @IsBooleanString()
+  @IsOptional()
+  SMTP_SECURE = 'false';
+
+  @IsString()
+  @IsOptional()
+  SMTP_USER?: string;
+
+  @IsString()
+  @IsOptional()
+  SMTP_PASS?: string;
+
+  @IsString()
+  @IsOptional()
+  SMS_PROVIDER = 'disabled';
+
+  @IsString()
+  @IsOptional()
+  SMS_WEBHOOK_URL?: string;
+
+  @IsString()
+  @IsOptional()
+  SMS_API_KEY?: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  @IsOptional()
+  OTP_EXPIRY_MINUTES = 10;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  @IsOptional()
+  OTP_MAX_ATTEMPTS = 5;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(15)
+  @Max(600)
+  @IsOptional()
+  OTP_RESEND_COOLDOWN_SECONDS = 60;
+
+  @IsString()
+  @IsOptional()
   RAZORPAY_KEY_ID?: string;
 
   @IsString()
@@ -155,6 +260,17 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
       throw new Error(
         'JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be at least 32 characters in staging/production',
       );
+    }
+
+    const dbUrl = validatedConfig.DATABASE_URL ?? '';
+    if (!dbUrl || dbUrl.includes('CHANGE_ME_LOCAL_PASSWORD')) {
+      throw new Error(
+        'DATABASE_URL must be configured with real credentials in staging/production',
+      );
+    }
+
+    if (validatedConfig.EMAIL_PROVIDER === 'smtp' && !validatedConfig.SMTP_HOST?.trim()) {
+      throw new Error('SMTP_HOST is required when EMAIL_PROVIDER=smtp');
     }
   }
 

@@ -1,0 +1,43 @@
+# Git & IDE
+.git
+.gitignore
+.vscode
+.idea
+*.swp
+.DS_Store
+Thumbs.db
+
+# Dependencies
+node_modules
+**/node_modules
+.pnp
+.pnp.js
+
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+apps/api/.env
+apps/api/.env.*
+!apps/api/.env.example
+apps/web/.env*
+!apps/web/.env.example
+
+# Build & Test Outputs
+apps/api/dist
+apps/api/coverage
+apps/api/uploads
+uploads
+storage
+apps/web/.next
+apps/web/out
+*.tsbuildinfo
+*.log
+npm-debug.log*
+
+# Mobile (built separately)
+apps/mobile
+docs
+scripts
+*.md
+!README.md

@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
+import { redactString } from '../common/logging/log-redactor';
 
 export interface DatabaseHealthResult {
   configured: boolean;
@@ -15,14 +16,65 @@ const PLACEHOLDER_TOKENS = [
   'USER:PASSWORD@HOST',
 ];
 
+export function buildPooledDatabaseUrl(
+  rawUrl: string | undefined,
+  options: { poolMax: number; connectTimeoutSec: number; poolTimeoutSec: number },
+): string | undefined {
+  if (!rawUrl || rawUrl.trim().length === 0) return rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    if (!parsed.searchParams.has('connection_limit')) {
+      parsed.searchParams.set('connection_limit', String(options.poolMax));
+    }
+    if (!parsed.searchParams.has('connect_timeout')) {
+      parsed.searchParams.set('connect_timeout', String(options.connectTimeoutSec));
+    }
+    if (!parsed.searchParams.has('pool_timeout')) {
+      parsed.searchParams.set('pool_timeout', String(options.poolTimeoutSec));
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService
+  extends PrismaClient<Prisma.PrismaClientOptions, 'error' | 'warn'>
+  implements OnModuleInit, OnModuleDestroy
+{
   private readonly logger = new Logger(PrismaService.name);
   private readonly databaseUrl: string | undefined;
 
   constructor(private readonly configService: ConfigService) {
-    super();
-    this.databaseUrl = this.configService.get<string>('DATABASE_URL');
+    const rawDatabaseUrl = configService.get<string>('DATABASE_URL');
+    const poolMax = Number(configService.get<number>('DATABASE_POOL_MAX', 10)) || 10;
+    const connectTimeoutSec =
+      Number(configService.get<number>('DATABASE_CONNECT_TIMEOUT_SEC', 10)) || 10;
+    const poolTimeoutSec = Number(configService.get<number>('DATABASE_POOL_TIMEOUT_SEC', 15)) || 15;
+
+    const pooledUrl = buildPooledDatabaseUrl(rawDatabaseUrl, {
+      poolMax,
+      connectTimeoutSec,
+      poolTimeoutSec,
+    });
+
+    super({
+      ...(pooledUrl ? { datasources: { db: { url: pooledUrl } } } : {}),
+      log: [
+        { level: 'error', emit: 'event' },
+        { level: 'warn', emit: 'event' },
+      ],
+    });
+
+    this.databaseUrl = pooledUrl;
+
+    this.$on('error', (event) => {
+      this.logger.error(`Database error [${event.target}]: ${redactString(event.message)}`);
+    });
+    this.$on('warn', (event) => {
+      this.logger.warn(`Database warning [${event.target}]: ${redactString(event.message)}`);
+    });
   }
 
   isDatabaseConfigured(): boolean {
@@ -43,18 +95,19 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     try {
       await this.$connect();
-      this.logger.log('Connected to PostgreSQL via Prisma.');
+      this.logger.log('Connected to PostgreSQL via Prisma (pooling enabled).');
     } catch (error) {
       this.logger.error(
         'Initial PostgreSQL connection attempt failed.',
-        error instanceof Error ? error.message : undefined,
+        error instanceof Error ? redactString(error.message) : undefined,
       );
     }
   }
 
   async onModuleDestroy(): Promise<void> {
     if (this.isDatabaseConfigured()) {
-      await this.$disconnect();
+      this.logger.log('Closing PostgreSQL connection pool...');
+      await this.$disconnect().catch(() => undefined);
     }
   }
 

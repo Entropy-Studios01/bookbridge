@@ -68,5 +68,6 @@ WORKDIR /app/apps/web
 USER node
 
 EXPOSE 3000
+STOPSIGNAL SIGTERM
 
 CMD ["/app/node_modules/.bin/next", "start", "-p", "3000", "-H", "0.0.0.0"]

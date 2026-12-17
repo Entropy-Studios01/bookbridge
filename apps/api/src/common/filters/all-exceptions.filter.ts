@@ -6,13 +6,16 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
-import { Request, Response } from 'express';
+import { Response } from 'express';
+import { redactString } from '../logging/log-redactor';
+import { RequestWithId } from '../middleware/request-logging.middleware';
 
 interface ErrorResponseBody {
   statusCode: number;
   error: string;
   message: string | string[];
   path: string;
+  requestId?: string;
   timestamp: string;
 }
 
@@ -23,7 +26,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
-    const request = ctx.getRequest<Request>();
+    const request = ctx.getRequest<RequestWithId>();
 
     const isHttpException = exception instanceof HttpException;
     const statusCode = isHttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
@@ -47,11 +50,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
     } else if (exception instanceof Error) {
       this.logger.error(
-        `Unhandled exception on ${request.method} ${request.url}: ${exception.message}`,
-        exception.stack,
+        `[${request.requestId ?? 'no-req-id'}] Unhandled exception on ${request.method} ${redactString(request.url)}: ${redactString(exception.message)}`,
+        redactString(exception.stack ?? ''),
       );
     } else {
-      this.logger.error(`Unknown non-Error exception on ${request.method} ${request.url}`);
+      this.logger.error(
+        `[${request.requestId ?? 'no-req-id'}] Unknown non-Error exception on ${request.method} ${redactString(request.url)}`,
+      );
     }
 
     const body: ErrorResponseBody = {
@@ -59,6 +64,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       error,
       message,
       path: request.url,
+      ...(request.requestId ? { requestId: request.requestId } : {}),
       timestamp: new Date().toISOString(),
     };
 
