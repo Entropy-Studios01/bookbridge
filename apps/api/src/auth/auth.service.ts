@@ -1,8 +1,11 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -22,9 +25,12 @@ import {
   LoginDto,
   MessageResponseDto,
   RegisterDto,
+  RequestPhoneOtpDto,
   ResetPasswordDto,
   VerifyEmailDto,
+  VerifyPhoneOtpDto,
 } from './dto/auth.dto';
+import { SMS_PROVIDER_ADAPTER, SmsProviderAdapter } from './sms/sms-provider.adapter';
 import {
   AccessTokenPayload,
   JWT_RUNTIME_SECRETS,
@@ -57,6 +63,9 @@ export class AuthService {
     @Inject(JWT_RUNTIME_SECRETS) private readonly secrets: JwtRuntimeSecrets,
     @Inject(VERIFICATION_CHANNEL_ADAPTER)
     private readonly verificationAdapter: VerificationChannelAdapter,
+    @Optional()
+    @Inject(SMS_PROVIDER_ADAPTER)
+    private readonly smsProvider?: SmsProviderAdapter,
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthResponseDto> {
@@ -118,6 +127,13 @@ export class AuthService {
 
       return { user: createdUser, code: verificationCode };
     });
+
+    if (typeof this.verificationAdapter.sendWelcome === 'function') {
+      await this.verificationAdapter.sendWelcome({
+        email: user.email,
+        name: user.profile?.name ?? name,
+      });
+    }
 
     await this.verificationAdapter.sendEmailVerification({
       email: user.email,
@@ -245,6 +261,128 @@ export class AuthService {
     });
 
     return { message: 'Logged out successfully' };
+  }
+
+  async logoutAll(userId: string): Promise<MessageResponseDto> {
+    await this.prisma.refreshToken.updateMany({
+      where: {
+        userId,
+        revokedAt: null,
+      },
+      data: { revokedAt: new Date() },
+    });
+
+    return { message: 'All active sessions revoked' };
+  }
+
+  async requestPhoneOtp(userId: string, dto: RequestPhoneOtpDto): Promise<MessageResponseDto> {
+    const phone = dto.phone.trim();
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, status: UserStatus.ACTIVE, deletedAt: null },
+      select: { id: true },
+    });
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    const cooldownSeconds =
+      Number(this.configService.get<number>('OTP_RESEND_COOLDOWN_SECONDS', 60)) || 60;
+    const expiryMinutes = Number(this.configService.get<number>('OTP_EXPIRY_MINUTES', 10)) || 10;
+    const maxAttempts = Number(this.configService.get<number>('OTP_MAX_ATTEMPTS', 5)) || 5;
+
+    const latest = await this.prisma.phoneOtpChallenge.findFirst({
+      where: { userId, phone, verifiedAt: null },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (latest) {
+      const elapsedSec = (Date.now() - latest.lastSentAt.getTime()) / 1000;
+      if (elapsedSec < cooldownSeconds) {
+        const waitSec = Math.ceil(cooldownSeconds - elapsedSec);
+        throw new HttpException(
+          `Please wait ${waitSec} seconds before requesting another OTP`,
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+    }
+
+    if (!this.smsProvider) {
+      throw new BadRequestException('SMS service is unavailable');
+    }
+
+    const otp = randomInt(100000, 1000000).toString();
+    const codeHash = this.hashToken(`${userId}:${phone}:${otp}`);
+    const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000);
+
+    // Send OTP before/or commit carefully; if SMS provider is unconfigured it fails closed with 503.
+    await this.smsProvider.sendOtp({
+      phone,
+      message: `Your BOOKBRIDGE verification code is ${otp}. Valid for ${expiryMinutes} minutes.`,
+    });
+
+    await this.prisma.phoneOtpChallenge.create({
+      data: {
+        userId,
+        phone,
+        codeHash,
+        maxAttempts,
+        expiresAt,
+      },
+    });
+
+    return { message: 'OTP dispatched to your phone number' };
+  }
+
+  async verifyPhoneOtp(userId: string, dto: VerifyPhoneOtpDto): Promise<MessageResponseDto> {
+    const phone = dto.phone.trim();
+    const challenge = await this.prisma.phoneOtpChallenge.findFirst({
+      where: {
+        userId,
+        phone,
+        verifiedAt: null,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!challenge) {
+      throw new BadRequestException('No active OTP challenge found for this phone number');
+    }
+
+    if (challenge.expiresAt < new Date()) {
+      throw new BadRequestException('OTP has expired. Please request a new code.');
+    }
+
+    if (challenge.attempts >= challenge.maxAttempts) {
+      throw new HttpException(
+        'Maximum OTP verification attempts exceeded. Request a new code.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const providedHash = this.hashToken(`${userId}:${phone}:${dto.otp.trim()}`);
+    if (providedHash !== challenge.codeHash) {
+      await this.prisma.phoneOtpChallenge.update({
+        where: { id: challenge.id },
+        data: { attempts: { increment: 1 } },
+      });
+      throw new BadRequestException('Invalid OTP code');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.phoneOtpChallenge.update({
+        where: { id: challenge.id },
+        data: { verifiedAt: new Date() },
+      });
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          phone,
+          phoneVerifiedAt: new Date(),
+        },
+      });
+    });
+
+    return { message: 'Phone number verified successfully' };
   }
 
   async requestVerification(userId: string): Promise<MessageResponseDto> {

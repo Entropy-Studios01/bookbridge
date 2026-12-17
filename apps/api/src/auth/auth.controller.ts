@@ -1,4 +1,5 @@
-import { Body, Controller, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, HttpCode, HttpStatus, Post, Res, UseGuards } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   ApiBearerAuth,
   ApiConflictResponse,
@@ -9,6 +10,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { Response } from 'express';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { AuthService } from './auth.service';
@@ -19,22 +21,34 @@ import {
   MessageResponseDto,
   RefreshTokenDto,
   RegisterDto,
+  RequestPhoneOtpDto,
   ResetPasswordDto,
   VerifyEmailDto,
+  VerifyPhoneOtpDto,
 } from './dto/auth.dto';
+
+const REFRESH_COOKIE_NAME = 'bb_refresh_token';
 
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly configService: ConfigService,
+  ) {}
 
   @Post('register')
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @ApiOperation({ summary: 'Register a new BOOKBRIDGE account' })
   @ApiCreatedResponse({ type: AuthResponseDto })
   @ApiConflictResponse({ description: 'Account already exists' })
-  register(@Body() dto: RegisterDto): Promise<AuthResponseDto> {
-    return this.authService.register(dto);
+  async register(
+    @Body() dto: RegisterDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AuthResponseDto> {
+    const auth = await this.authService.register(dto);
+    this.setRefreshCookie(res, auth.refreshToken);
+    return auth;
   }
 
   @Post('login')
@@ -43,8 +57,13 @@ export class AuthController {
   @ApiOperation({ summary: 'Login with email and password' })
   @ApiOkResponse({ type: AuthResponseDto })
   @ApiUnauthorizedResponse({ description: 'Invalid credentials' })
-  login(@Body() dto: LoginDto): Promise<AuthResponseDto> {
-    return this.authService.login(dto);
+  async login(
+    @Body() dto: LoginDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AuthResponseDto> {
+    const auth = await this.authService.login(dto);
+    this.setRefreshCookie(res, auth.refreshToken);
+    return auth;
   }
 
   @Post('refresh')
@@ -53,8 +72,13 @@ export class AuthController {
   @ApiOperation({ summary: 'Rotate refresh token and issue a new token pair' })
   @ApiOkResponse({ type: AuthResponseDto })
   @ApiUnauthorizedResponse({ description: 'Invalid, expired, or reused refresh token' })
-  refresh(@Body() dto: RefreshTokenDto): Promise<AuthResponseDto> {
-    return this.authService.refresh(dto.refreshToken);
+  async refresh(
+    @Body() dto: RefreshTokenDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AuthResponseDto> {
+    const auth = await this.authService.refresh(dto.refreshToken);
+    this.setRefreshCookie(res, auth.refreshToken);
+    return auth;
   }
 
   @Post('logout')
@@ -63,11 +87,29 @@ export class AuthController {
   @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Revoke active refresh token for current user' })
   @ApiOkResponse({ type: MessageResponseDto })
-  logout(
+  async logout(
     @Body() dto: RefreshTokenDto,
     @CurrentUser('id') userId: string,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<MessageResponseDto> {
-    return this.authService.logout(dto.refreshToken, userId);
+    const result = await this.authService.logout(dto.refreshToken, userId);
+    this.clearRefreshCookie(res);
+    return result;
+  }
+
+  @Post('logout-all')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Revoke all active refresh token sessions for current user' })
+  @ApiOkResponse({ type: MessageResponseDto })
+  async logoutAll(
+    @CurrentUser('id') userId: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<MessageResponseDto> {
+    const result = await this.authService.logoutAll(userId);
+    this.clearRefreshCookie(res);
+    return result;
   }
 
   @Post('verify/request')
@@ -106,5 +148,61 @@ export class AuthController {
   @ApiOkResponse({ type: MessageResponseDto })
   resetPassword(@Body() dto: ResetPasswordDto): Promise<MessageResponseDto> {
     return this.authService.resetPassword(dto);
+  }
+
+  @Post('phone/otp/request')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
+  @ApiOperation({ summary: 'Request a 6-digit phone verification OTP (requires SMS provider)' })
+  @ApiOkResponse({ type: MessageResponseDto })
+  requestPhoneOtp(
+    @CurrentUser('id') userId: string,
+    @Body() dto: RequestPhoneOtpDto,
+  ): Promise<MessageResponseDto> {
+    return this.authService.requestPhoneOtp(userId, dto);
+  }
+
+  @Post('phone/otp/verify')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @ApiOperation({ summary: 'Verify phone number using 6-digit OTP code' })
+  @ApiOkResponse({ type: MessageResponseDto })
+  verifyPhoneOtp(
+    @CurrentUser('id') userId: string,
+    @Body() dto: VerifyPhoneOtpDto,
+  ): Promise<MessageResponseDto> {
+    return this.authService.verifyPhoneOtp(userId, dto);
+  }
+
+  private setRefreshCookie(res: Response, refreshToken: string): void {
+    const secure =
+      this.configService.get<string>('COOKIE_SECURE', 'false') === 'true' ||
+      this.configService.get<string>('NODE_ENV') === 'production';
+    const sameSiteRaw = this.configService.get<string>('COOKIE_SAMESITE', 'lax').toLowerCase();
+    const sameSite = sameSiteRaw === 'strict' ? 'strict' : sameSiteRaw === 'none' ? 'none' : 'lax';
+
+    res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
+      httpOnly: true,
+      secure,
+      sameSite,
+      path: '/api/v1/auth',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+  }
+
+  private clearRefreshCookie(res: Response): void {
+    const secure =
+      this.configService.get<string>('COOKIE_SECURE', 'false') === 'true' ||
+      this.configService.get<string>('NODE_ENV') === 'production';
+    res.clearCookie(REFRESH_COOKIE_NAME, {
+      httpOnly: true,
+      secure,
+      sameSite: 'lax',
+      path: '/api/v1/auth',
+    });
   }
 }

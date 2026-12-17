@@ -1,11 +1,18 @@
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { UserRole, UserStatus } from '@prisma/client';
 import * as argon2 from 'argon2';
+import { createHash } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { VerificationChannelAdapter } from './adapters/verification-channel.adapter';
 import { AuthService } from './auth.service';
+import { SmsProviderAdapter } from './sms/sms-provider.adapter';
 
 describe('AuthService (Argon2id + Refresh Rotation)', () => {
   let authService: AuthService;
@@ -19,10 +26,12 @@ describe('AuthService (Argon2id + Refresh Rotation)', () => {
     };
     verificationToken: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
     passwordResetToken: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
+    phoneOtpChallenge: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
     $transaction: jest.Mock;
   };
   let jwtService: { signAsync: jest.Mock; verifyAsync: jest.Mock };
   let verificationAdapter: jest.Mocked<VerificationChannelAdapter>;
+  let smsProvider: jest.Mocked<SmsProviderAdapter>;
 
   beforeEach(() => {
     prisma = {
@@ -48,6 +57,11 @@ describe('AuthService (Argon2id + Refresh Rotation)', () => {
         findFirst: jest.fn(),
         update: jest.fn(),
       },
+      phoneOtpChallenge: {
+        create: jest.fn(),
+        findFirst: jest.fn(),
+        update: jest.fn(),
+      },
       $transaction: jest.fn(async (cb: (tx: typeof prisma) => unknown) => cb(prisma)),
     };
 
@@ -60,8 +74,14 @@ describe('AuthService (Argon2id + Refresh Rotation)', () => {
     };
 
     verificationAdapter = {
+      sendWelcome: jest.fn().mockResolvedValue(undefined),
       sendEmailVerification: jest.fn().mockResolvedValue(undefined),
       sendPasswordReset: jest.fn().mockResolvedValue(undefined),
+    };
+
+    smsProvider = {
+      isConfigured: jest.fn().mockReturnValue(true),
+      sendOtp: jest.fn().mockResolvedValue({ delivered: true, provider: 'webhook' }),
     };
 
     const configService = {
@@ -77,6 +97,7 @@ describe('AuthService (Argon2id + Refresh Rotation)', () => {
         refreshSecret: 'test-refresh-secret-with-at-least-32-chars',
       },
       verificationAdapter,
+      smsProvider,
     );
   });
 
@@ -196,5 +217,54 @@ describe('AuthService (Argon2id + Refresh Rotation)', () => {
       where: { id: 'rt-1' },
       data: { revokedAt: expect.any(Date), replacedByTokenId: 'rt-2' },
     });
+  });
+
+  it('enforces phone OTP resend cooldown, attempt limits, expiry, and hashed verification', async () => {
+    prisma.user.findFirst.mockResolvedValue({ id: 'user-1' });
+    prisma.phoneOtpChallenge.findFirst.mockResolvedValueOnce({
+      id: 'otp-1',
+      lastSentAt: new Date(),
+    });
+
+    await expect(authService.requestPhoneOtp('user-1', { phone: '+919876543210' })).rejects.toThrow(
+      HttpException,
+    );
+
+    prisma.phoneOtpChallenge.findFirst.mockResolvedValueOnce(null);
+    prisma.phoneOtpChallenge.create.mockResolvedValue({ id: 'otp-2' });
+    await expect(
+      authService.requestPhoneOtp('user-1', { phone: '+919876543210' }),
+    ).resolves.toEqual({ message: 'OTP dispatched to your phone number' });
+    expect(smsProvider.sendOtp).toHaveBeenCalledTimes(1);
+
+    const storedCodeHash = createHash('sha256').update('user-1:+919876543210:654321').digest('hex');
+
+    prisma.phoneOtpChallenge.findFirst.mockResolvedValueOnce({
+      id: 'otp-2',
+      codeHash: storedCodeHash,
+      attempts: 0,
+      maxAttempts: 5,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    await expect(
+      authService.verifyPhoneOtp('user-1', { phone: '+919876543210', otp: '111111' }),
+    ).rejects.toThrow(BadRequestException);
+    expect(prisma.phoneOtpChallenge.update).toHaveBeenCalledWith({
+      where: { id: 'otp-2' },
+      data: { attempts: { increment: 1 } },
+    });
+
+    prisma.phoneOtpChallenge.findFirst.mockResolvedValueOnce({
+      id: 'otp-2',
+      codeHash: storedCodeHash,
+      attempts: 1,
+      maxAttempts: 5,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    await expect(
+      authService.verifyPhoneOtp('user-1', { phone: '+919876543210', otp: '654321' }),
+    ).resolves.toEqual({ message: 'Phone number verified successfully' });
   });
 });

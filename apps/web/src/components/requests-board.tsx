@@ -13,9 +13,6 @@ export function RequestsBoard({ mode }: { mode: 'PURCHASE' | 'DONATION' }) {
   const [outgoing, setOutgoing] = useState<OrderRequestItem[]>([]);
   const [incoming, setIncoming] = useState<OrderRequestItem[]>([]);
   const [paymentsByOrder, setPaymentsByOrder] = useState<Record<string, PaymentTransactionItem>>({});
-  const [activePayment, setActivePayment] = useState<PaymentTransactionItem | null>(null);
-  const [providerPaymentId, setProviderPaymentId] = useState('');
-  const [providerSignature, setProviderSignature] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -85,43 +82,6 @@ export function RequestsBoard({ mode }: { mode: 'PURCHASE' | 'DONATION' }) {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Status update failed');
-    }
-  };
-
-  const initiatePayment = async (orderId: string) => {
-    setError(null);
-    setSuccess(null);
-    try {
-      const idempotencyKey = `web-order-${orderId}`;
-      const res = await bookbridgeApi.initiateOrderPayment(orderId, idempotencyKey);
-      setActivePayment(res);
-      setProviderPaymentId('');
-      setProviderSignature('');
-      setSuccess(`Gateway order created (${res.providerOrderId}). Complete verification below.`);
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Payment initiation failed');
-    }
-  };
-
-  const handleVerifyPayment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activePayment) return;
-    setError(null);
-    setSuccess(null);
-    try {
-      await bookbridgeApi.verifyOrderPayment({
-        providerOrderId: activePayment.providerOrderId,
-        providerPaymentId: providerPaymentId.trim(),
-        providerSignature: providerSignature.trim(),
-      });
-      setActivePayment(null);
-      setProviderPaymentId('');
-      setProviderSignature('');
-      setSuccess('Payment signature verified and order confirmed.');
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Payment verification failed');
     }
   };
 
@@ -267,13 +227,12 @@ export function RequestsBoard({ mode }: { mode: 'PURCHASE' | 'DONATION' }) {
                 <div className="flex flex-wrap gap-2">
                   {mode === 'PURCHASE' &&
                   (req.status === 'REQUESTED' || req.status === 'ACCEPTED') ? (
-                    <button
-                      type="button"
-                      onClick={() => void initiatePayment(req.id)}
-                      className="bookbridge-btn-primary py-1.5 text-xs"
+                    <span
+                      title="Online payments are deferred; coordinate direct handover or pickup."
+                      className="rounded-lg border border-paper-300 bg-paper-50 px-2.5 py-1.5 text-xs text-ink-600"
                     >
-                      Pay Online
-                    </button>
+                      Online Pay Deferred
+                    </span>
                   ) : null}
                   {req.status === 'REQUESTED' || req.status === 'ACCEPTED' ? (
                     <button
@@ -313,47 +272,6 @@ export function RequestsBoard({ mode }: { mode: 'PURCHASE' | 'DONATION' }) {
           />
         )}
       </section>
-
-      {activePayment ? (
-        <form onSubmit={handleVerifyPayment} className="bookbridge-card space-y-3 p-5">
-          <h3 className="font-serif text-lg font-semibold text-ink-900">
-            Verify Gateway Payment ({activePayment.providerOrderId})
-          </h3>
-          <p className="text-xs text-ink-600">
-            Amount: ₹{activePayment.amountInr} {activePayment.currency}. Enter the Razorpay payment ID and HMAC signature returned by checkout.
-          </p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <input
-              type="text"
-              required
-              value={providerPaymentId}
-              onChange={(e) => setProviderPaymentId(e.target.value)}
-              placeholder="pay_..."
-              className="bookbridge-input"
-            />
-            <input
-              type="text"
-              required
-              value={providerSignature}
-              onChange={(e) => setProviderSignature(e.target.value)}
-              placeholder="HMAC SHA-256 signature"
-              className="bookbridge-input"
-            />
-          </div>
-          <div className="flex gap-2">
-            <button type="submit" className="bookbridge-btn-primary text-xs">
-              Verify Payment
-            </button>
-            <button
-              type="button"
-              onClick={() => setActivePayment(null)}
-              className="bookbridge-btn-secondary text-xs"
-            >
-              Close
-            </button>
-          </div>
-        </form>
-      ) : null}
 
       {reviewTargetId ? (
         <form onSubmit={handleReview} className="bookbridge-card space-y-3 p-5">

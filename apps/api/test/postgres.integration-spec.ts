@@ -168,15 +168,17 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
         title: 'Introduction to Algorithms',
         author: 'Thomas H. Cormen',
         isbn: '978-0-262-04630-5',
+        edition: '4th Edition',
         subject: 'Computer Science',
       })
       .expect(201);
 
+    // Non-admin cannot modify shared book catalog entries (RBAC check)
     await request(app.getHttpServer())
       .patch(`/api/v1/books/${bookRes.body.id}`)
       .set('Authorization', `Bearer ${sellerToken}`)
-      .send({ edition: '4th Edition' })
-      .expect(200);
+      .send({ edition: 'Hijacked Edition' })
+      .expect(403);
 
     const listingRes = await request(app.getHttpServer())
       .post('/api/v1/listings')
@@ -367,6 +369,6 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
 
 async function cleanDatabase(prisma: PrismaService): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE payment_refunds, payment_transactions, webhook_events, student_verifications, admin_audit_logs, blocked_users, reports, notifications, reviews, wishlist_items, wishlists, message_attachments, messages, conversation_participants, conversations, transaction_history, exchange_proposals, donation_requests, purchase_requests, order_items, orders, listing_views, listing_images, listings, books, book_categories, password_reset_tokens, verification_tokens, refresh_tokens, user_addresses, user_preferences, user_profiles, colleges, users RESTART IDENTITY CASCADE;',
+    'TRUNCATE TABLE payment_refunds, payment_transactions, webhook_events, student_verifications, admin_audit_logs, blocked_users, reports, notifications, reviews, wishlist_items, wishlists, message_attachments, messages, conversation_participants, conversations, transaction_history, exchange_proposals, donation_requests, purchase_requests, order_items, orders, listing_views, listing_images, listings, books, book_categories, phone_otp_challenges, password_reset_tokens, verification_tokens, refresh_tokens, user_addresses, user_preferences, user_profiles, colleges, users RESTART IDENTITY CASCADE;',
   );
 }

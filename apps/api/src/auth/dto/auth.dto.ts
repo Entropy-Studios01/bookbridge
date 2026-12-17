@@ -147,3 +147,27 @@ export class MessageResponseDto {
   @ApiProperty()
   message!: string;
 }
+
+export class RequestPhoneOtpDto {
+  @ApiProperty({ example: '+919876543210' })
+  @IsString()
+  @Matches(/^\+?[1-9]\d{7,14}$/, {
+    message: 'Phone number must be a valid E.164 or 8-15 digit number',
+  })
+  phone!: string;
+}
+
+export class VerifyPhoneOtpDto {
+  @ApiProperty({ example: '+919876543210' })
+  @IsString()
+  @Matches(/^\+?[1-9]\d{7,14}$/, {
+    message: 'Phone number must be a valid E.164 or 8-15 digit number',
+  })
+  phone!: string;
+
+  @ApiProperty({ example: '123456' })
+  @IsString()
+  @Length(6, 6)
+  @Matches(/^\d{6}$/, { message: 'OTP must be a 6-digit numeric code' })
+  otp!: string;
+}

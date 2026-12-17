@@ -9,6 +9,7 @@ import {
 } from './adapters/verification-channel.adapter';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { ConfigurableSmsProviderAdapter, SMS_PROVIDER_ADAPTER } from './sms/sms-provider.adapter';
 import { JWT_RUNTIME_SECRETS, JwtRuntimeSecrets, JwtStrategy } from './strategies/jwt.strategy';
 
 @Module({
@@ -46,6 +47,11 @@ import { JWT_RUNTIME_SECRETS, JwtRuntimeSecrets, JwtStrategy } from './strategie
     {
       provide: VERIFICATION_CHANNEL_ADAPTER,
       useExisting: ConsoleVerificationAdapter,
+    },
+    ConfigurableSmsProviderAdapter,
+    {
+      provide: SMS_PROVIDER_ADAPTER,
+      useExisting: ConfigurableSmsProviderAdapter,
     },
     JwtStrategy,
     AuthService,

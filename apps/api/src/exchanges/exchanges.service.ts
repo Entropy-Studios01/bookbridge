@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   ExchangeProposalStatus,
@@ -10,6 +11,7 @@ import {
   ListingType,
   NotificationType,
 } from '@prisma/client';
+import { EmailService } from '../notifications/email/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateExchangeProposalDto, UpdateExchangeProposalStatusDto } from './dto/exchanges.dto';
@@ -19,6 +21,7 @@ export class ExchangesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    @Optional() private readonly emailService?: EmailService,
   ) {}
 
   async createProposal(
@@ -66,7 +69,7 @@ export class ExchangesService {
       );
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.$transaction(async (tx) => {
       const proposal = await tx.exchangeProposal.create({
         data: {
           listingId: targetListing.id,
@@ -87,6 +90,7 @@ export class ExchangesService {
       await this.notificationsService.createWithClient(tx, {
         userId: targetListing.ownerId,
         type: NotificationType.EXCHANGE_PROPOSAL_CREATED,
+        dedupeKey: `exchange:${proposal.id}:status:PENDING`,
         payload: {
           proposalId: proposal.id,
           listingId: targetListing.id,
@@ -97,6 +101,13 @@ export class ExchangesService {
 
       return proposal;
     });
+
+    void this.dispatchExchangeEmail(
+      targetListing.ownerId,
+      targetListing.title,
+      ExchangeProposalStatus.PENDING,
+    );
+    return created;
   }
 
   async listForUser(userId: string) {
@@ -133,6 +144,7 @@ export class ExchangesService {
         },
       },
       orderBy: { createdAt: 'desc' },
+      take: 100,
     });
 
     return proposals.map((p) => ({
@@ -185,7 +197,8 @@ export class ExchangesService {
       throw new ForbiddenException('Only the proposer can cancel a proposal');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const recipientId = isTargetOwner ? proposal.proposerId : proposal.listing.ownerId;
+    const result = await this.prisma.$transaction(async (tx) => {
       let nextStatus = dto.status;
       let proposerConfirmed = proposal.proposerConfirmed;
       let ownerConfirmed = proposal.ownerConfirmed;
@@ -245,10 +258,10 @@ export class ExchangesService {
         });
       }
 
-      const recipientId = isTargetOwner ? proposal.proposerId : proposal.listing.ownerId;
       await this.notificationsService.createWithClient(tx, {
         userId: recipientId,
         type: NotificationType.EXCHANGE_PROPOSAL_UPDATED,
+        dedupeKey: `exchange:${proposal.id}:status:${nextStatus}`,
         payload: {
           proposalId: proposal.id,
           listingTitle: proposal.listing.title,
@@ -258,5 +271,39 @@ export class ExchangesService {
 
       return updated;
     });
+
+    void this.dispatchExchangeEmail(recipientId, proposal.listing.title, result.status);
+    return result;
+  }
+
+  private async dispatchExchangeEmail(
+    recipientId: string,
+    bookTitle: string,
+    status: ExchangeProposalStatus,
+  ): Promise<void> {
+    if (!this.emailService || typeof this.prisma.user?.findUnique !== 'function') return;
+    try {
+      const recipient = await this.prisma.user.findUnique({
+        where: { id: recipientId },
+        select: {
+          email: true,
+          profile: { select: { name: true } },
+          preference: { select: { emailNotifications: true } },
+        },
+      });
+      if (!recipient?.email || recipient.preference?.emailNotifications === false) return;
+
+      await this.emailService.sendTemplateEmail({
+        to: recipient.email,
+        template: 'EXCHANGE_UPDATE',
+        vars: {
+          name: recipient.profile?.name ?? 'Reader',
+          bookTitle,
+          status,
+        },
+      });
+    } catch {
+      // Email notification failure must never roll back an exchange transaction.
+    }
   }
 }

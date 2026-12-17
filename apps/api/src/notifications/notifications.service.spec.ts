@@ -9,6 +9,8 @@ describe('NotificationsService', () => {
     notification: {
       findMany: jest.Mock;
       findFirst: jest.Mock;
+      findUnique: jest.Mock;
+      count: jest.Mock;
       update: jest.Mock;
       updateMany: jest.Mock;
     };
@@ -19,6 +21,8 @@ describe('NotificationsService', () => {
       notification: {
         findMany: jest.fn(),
         findFirst: jest.fn(),
+        findUnique: jest.fn(),
+        count: jest.fn(),
         update: jest.fn(),
         updateMany: jest.fn(),
       },
@@ -26,20 +30,36 @@ describe('NotificationsService', () => {
     service = new NotificationsService(prisma as unknown as PrismaService);
   });
 
-  it('creates a notification inside an existing Prisma transaction client', async () => {
+  it('creates a notification inside an existing Prisma transaction client and prevents duplicates via dedupeKey', async () => {
     const createMock = jest.fn().mockResolvedValue({});
-    const tx = { notification: { create: createMock } } as unknown as Prisma.TransactionClient;
+    const findUniqueMock = jest
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'n-1' });
+    const tx = {
+      notification: { create: createMock, findUnique: findUniqueMock },
+    } as unknown as Prisma.TransactionClient;
 
     await service.createWithClient(tx, {
       userId: 'user-1',
       type: NotificationType.ORDER_REQUEST_CREATED,
+      dedupeKey: 'order:1:status:REQUESTED',
       payload: { orderId: 'order-1' },
     });
 
+    await service.createWithClient(tx, {
+      userId: 'user-1',
+      type: NotificationType.ORDER_REQUEST_CREATED,
+      dedupeKey: 'order:1:status:REQUESTED',
+      payload: { orderId: 'order-1' },
+    });
+
+    expect(createMock).toHaveBeenCalledTimes(1);
     expect(createMock).toHaveBeenCalledWith({
       data: {
         userId: 'user-1',
         type: NotificationType.ORDER_REQUEST_CREATED,
+        dedupeKey: 'order:1:status:REQUESTED',
         payload: { orderId: 'order-1' },
       },
     });

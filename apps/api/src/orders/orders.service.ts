@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   ListingStatus,
@@ -11,6 +12,7 @@ import {
   OrderStatus,
   OrderType,
 } from '@prisma/client';
+import { EmailService } from '../notifications/email/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateOrderRequestDto, UpdateOrderRequestStatusDto } from './dto/orders.dto';
@@ -40,6 +42,7 @@ export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    @Optional() private readonly emailService?: EmailService,
   ) {}
 
   async createRequest(listingId: string, buyerId: string, dto: CreateOrderRequestDto) {
@@ -94,9 +97,9 @@ export class OrdersService {
       throw new BadRequestException('You already have an active request for this listing');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.$transaction(async (tx) => {
       const unitPrice = listing.listingType === ListingType.SALE ? listing.priceInr : null;
-      const created = await tx.order.create({
+      const orderRow = await tx.order.create({
         data: {
           listingId,
           buyerId,
@@ -153,15 +156,19 @@ export class OrdersService {
           orderType === OrderType.DONATION
             ? NotificationType.DONATION_REQUEST_CREATED
             : NotificationType.ORDER_REQUEST_CREATED,
+        dedupeKey: `order:${orderRow.id}:status:REQUESTED`,
         payload: {
-          orderId: created.id,
+          orderId: orderRow.id,
           listingId: listing.id,
           listingTitle: listing.title,
         },
       });
 
-      return created;
+      return orderRow;
     });
+
+    void this.dispatchOrderEmail(listing.ownerId, listing.title, OrderStatus.REQUESTED);
+    return created;
   }
 
   async listMyRequests(userId: string) {
@@ -187,6 +194,7 @@ export class OrdersService {
         },
       },
       orderBy: { createdAt: 'desc' },
+      take: 100,
     });
 
     return orders.map((order) => ({
@@ -224,6 +232,7 @@ export class OrdersService {
         },
       },
       orderBy: { createdAt: 'desc' },
+      take: 100,
     });
 
     return orders.map((order) => ({
@@ -273,7 +282,8 @@ export class OrdersService {
       throw new ForbiddenException('Only the listing owner can advance the order to this state');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const recipientId = isSeller ? order.buyerId : order.sellerId;
+    const result = await this.prisma.$transaction(async (tx) => {
       let nextStatus = dto.status;
       let buyerConfirmedAt = order.buyerConfirmedAt;
       let sellerConfirmedAt = order.sellerConfirmedAt;
@@ -331,13 +341,13 @@ export class OrdersService {
         });
       }
 
-      const recipientId = isSeller ? order.buyerId : order.sellerId;
       await this.notificationsService.createWithClient(tx, {
         userId: recipientId,
         type:
           order.orderType === OrderType.DONATION
             ? NotificationType.DONATION_REQUEST_UPDATED
             : NotificationType.ORDER_REQUEST_UPDATED,
+        dedupeKey: `order:${order.id}:status:${nextStatus}`,
         payload: {
           orderId: order.id,
           listingId: order.listingId,
@@ -348,5 +358,39 @@ export class OrdersService {
 
       return updated;
     });
+
+    void this.dispatchOrderEmail(recipientId, order.listing.title, result.status);
+    return result;
+  }
+
+  private async dispatchOrderEmail(
+    recipientId: string,
+    bookTitle: string,
+    status: OrderStatus,
+  ): Promise<void> {
+    if (!this.emailService || typeof this.prisma.user?.findUnique !== 'function') return;
+    try {
+      const recipient = await this.prisma.user.findUnique({
+        where: { id: recipientId },
+        select: {
+          email: true,
+          profile: { select: { name: true } },
+          preference: { select: { emailNotifications: true } },
+        },
+      });
+      if (!recipient?.email || recipient.preference?.emailNotifications === false) return;
+
+      await this.emailService.sendTemplateEmail({
+        to: recipient.email,
+        template: status === OrderStatus.COMPLETED ? 'BOOK_RECEIVED' : 'ORDER_CONFIRMATION',
+        vars: {
+          name: recipient.profile?.name ?? 'Reader',
+          bookTitle,
+          status,
+        },
+      });
+    } catch {
+      // Email notification failure must never roll back a committed order transaction.
+    }
   }
 }
