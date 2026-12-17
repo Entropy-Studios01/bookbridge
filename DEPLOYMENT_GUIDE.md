@@ -103,7 +103,9 @@ NODE_ENV=production
 PORT=4000
 API_PREFIX=api/v1
 APP_NAME=BOOKBRIDGE
+APP_URL=https://yourdomain.com
 CORS_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
+LOG_FORMAT=json
 SWAGGER_ENABLED=false
 
 # --- Web Build-Time Public URLs (inlined by Next.js during `next build`) ---
@@ -145,7 +147,16 @@ S3_ACCESS_KEY_ID=
 S3_SECRET_ACCESS_KEY=
 S3_PUBLIC_BASE_URL=
 
-# --- Payment Gateway Adapter (Razorpay-compatible, optional) ---
+# --- Email (SMTP / AWS SES SMTP, optional until configured) ---
+EMAIL_PROVIDER=smtp
+EMAIL_FROM=BOOKBRIDGE <no-reply@yourdomain.com>
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=
+SMTP_PASS=
+
+# --- Payment Gateway Adapter (DEFERRED — leave blank) ---
 RAZORPAY_KEY_ID=
 RAZORPAY_KEY_SECRET=
 RAZORPAY_WEBHOOK_SECRET=
@@ -159,14 +170,10 @@ chmod 600 /opt/bookbridge/.env
 
 ## 4. Build, Migrate, and Boot
 
-1. **Build images** (Next.js bakes `NEXT_PUBLIC_*` variables during `docker compose build`):
+1. **Build and start production stack** (Next.js bakes `NEXT_PUBLIC_*` variables during build):
    ```bash
    cd /opt/bookbridge
-   docker compose build
-   ```
-2. **Start infrastructure and application services**:
-   ```bash
-   docker compose up -d
+   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
    ```
 3. **Run Prisma database migrations**:
    ```bash

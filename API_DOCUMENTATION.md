@@ -36,11 +36,14 @@ All REST endpoints are prefixed with `/api/v1` (configurable via `API_PREFIX`) a
 | `POST` | `/api/v1/auth/register` | Public · `10/min` | `{ name, email, password (8–72 chars, letter+number), phone?, preferredLanguage?, city?, state? }` → `201` `{ accessToken, refreshToken, user }`. Assigns default roles `[BUYER, SELLER, DONOR, RECEIVER]` and creates profile, preference, wishlist, and verification token. |
 | `POST` | `/api/v1/auth/login` | Public · `15/min` | `{ email, password }` → `200` `{ accessToken, refreshToken, user }`. Rejects inactive/deleted users and invalid passwords (`401`). |
 | `POST` | `/api/v1/auth/refresh` | Public · `30/min` | `{ refreshToken }` → `200` rotated `{ accessToken, refreshToken, user }`. Revokes entire `familyId` on reuse detection (`401`). |
-| `POST` | `/api/v1/auth/logout` | JWT | `{ refreshToken }` → `200` `{ message }`. Revokes matching active refresh token for current user. |
+| `POST` | `/api/v1/auth/logout` | JWT | `{ refreshToken }` → `200` `{ message }`. Revokes matching active refresh token and clears `bb_refresh_token` cookie. |
+| `POST` | `/api/v1/auth/logout-all` | JWT | No body → `200` `{ message }`. Revokes all active refresh token sessions for current user. |
 | `POST` | `/api/v1/auth/verify/request` | JWT · `5/min` | No body → `200` `{ message }`. Generates a fresh 6-digit email verification code (15 min TTL). |
 | `POST` | `/api/v1/auth/verify` | Public · `10/min` | `{ email, code (6 chars) }` → `200` `{ message }`. Marks `emailVerifiedAt`. |
 | `POST` | `/api/v1/auth/forgot-password` | Public · `5/min` | `{ email }` → `200` uniform anti-enumeration `{ message }`. |
 | `POST` | `/api/v1/auth/reset-password` | Public · `5/min` | `{ email, code (6 chars), newPassword }` → `200` `{ message }`. Updates Argon2id hash and revokes all active refresh tokens. |
+| `POST` | `/api/v1/auth/phone/otp/request` | JWT · `3/min` | `{ phone }` → `200` `{ message }`. Enforces resend cooldown (`60s`), hashes OTP with SHA-256, and dispatches via `SMS_PROVIDER` (`503` when disabled). |
+| `POST` | `/api/v1/auth/phone/otp/verify` | JWT · `5/min` | `{ phone, otp (6 digits) }` → `200` `{ message }`. Enforces expiry and max attempt limits, setting `phoneVerifiedAt`. |
 
 ---
 
@@ -77,6 +80,7 @@ All routes require `JwtAuthGuard`.
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/v1/me/student-verification` | Any authenticated user | `multipart/form-data` (`file` max 5 MB JPEG/PNG/WebP, `collegeId?`, `studentEmail?`, `enrollmentNumber?`). Requires at least one proof and rejects if a `PENDING` request already exists (`400`). |
 | `GET` | `/api/v1/me/student-verification` | Any authenticated user | Lists current user's verification requests newest first, including `college` summary. |
+| `GET` | `/api/v1/student-verifications/:id/document` | Verification Owner / `ADMIN` / `SUPER_ADMIN` | Securely streams the private verification ID document (`403` for unrelated users). |
 | `GET` | `/api/v1/admin/student-verifications` | `ADMIN` / `SUPER_ADMIN` | Lists all `PENDING` requests with user profile and college details. |
 | `PATCH` | `/api/v1/admin/student-verifications/:id` | `ADMIN` / `SUPER_ADMIN` | Body: `{ status: "APPROVED" | "REJECTED", reviewNote? }`. Transactionally updates status, sets `UserProfile.collegeId` on approval (if `collegeId` present), and creates an `AdminAuditLog`. |
 
@@ -91,7 +95,7 @@ All routes require `JwtAuthGuard`.
 | `GET` | `/api/v1/books/isbn/:isbn` | Public | Validates ISBN-10/13 checksum and looks up metadata in local `Book` catalog first, then Open Library (`LOCAL_CATALOG \| OPEN_LIBRARY \| NOT_FOUND`). |
 | `GET` | `/api/v1/books/:id` | Public | Returns a single `Book` by UUID. |
 | `POST` | `/api/v1/books` | JWT | Body: `{ title, author, publisher?, isbn?, edition?, language?, subject, courseOrExam?, publicationYear?, categoryId? }`. Validates ISBN-10/ISBN-13 checksum and deduplicates by normalized ISBN. |
-| `PATCH` | `/api/v1/books/:id` | JWT | Partial update of book catalog entry (`UpdateBookDto`). |
+| `PATCH` | `/api/v1/books/:id` | JWT · `ADMIN` / `SUPER_ADMIN` | Partial update of book catalog entry (`UpdateBookDto`). |
 
 ---
 
@@ -201,7 +205,8 @@ All routes require `JwtAuthGuard`.
 
 | Method | Path | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/v1/me/notifications` | Lists up to 50 newest notifications for current user. |
+| `GET` | `/api/v1/me/notifications` | Lists recent notifications (`?unreadOnly=true`, `?limit=50`, max 100) for current user. |
+| `GET` | `/api/v1/me/notifications/unread-count` | Returns `{ unreadCount: number }` for current user. |
 | `PATCH` | `/api/v1/me/notifications/:id/read` | Marks owned notification as read (`404` if not owned/found). |
 | `POST` | `/api/v1/me/notifications/read-all` | Marks all unread notifications for current user as read → `{ updated: number }`. |
 

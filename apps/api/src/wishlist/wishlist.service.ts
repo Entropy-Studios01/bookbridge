@@ -33,6 +33,7 @@ export class WishlistService {
         },
       },
       orderBy: { createdAt: 'desc' },
+      take: 100,
     });
 
     return items.map((item) => ({

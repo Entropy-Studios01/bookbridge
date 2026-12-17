@@ -92,6 +92,7 @@ export class ConversationsService {
         },
       },
       orderBy: { updatedAt: 'desc' },
+      take: 100,
     });
 
     return rows.map((conv) => {
