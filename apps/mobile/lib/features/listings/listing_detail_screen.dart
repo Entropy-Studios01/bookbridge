@@ -84,6 +84,65 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
     }
   }
 
+  Future<void> _startChat() async {
+    final auth = ref.read(authSessionProvider);
+    if (!auth.isAuthenticated) {
+      context.push('/auth');
+      return;
+    }
+    if (_listing == null) return;
+    try {
+      await ref.read(apiClientProvider).startOrGetConversation(auth.accessToken!, _listing!.id);
+      if (mounted) context.go('/messages');
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err.toString())));
+      }
+    }
+  }
+
+  Future<void> _reportListing() async {
+    final auth = ref.read(authSessionProvider);
+    if (!auth.isAuthenticated) {
+      context.push('/auth');
+      return;
+    }
+    if (_listing == null) return;
+    final reasonController = TextEditingController(text: 'Misleading condition or description');
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Report Listing'),
+        content: TextField(
+          controller: reasonController,
+          decoration: const InputDecoration(labelText: 'Reason'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Submit')),
+        ],
+      ),
+    );
+    if (submitted != true) return;
+    try {
+      await ref.read(apiClientProvider).submitReport(
+            auth.accessToken!,
+            targetType: 'LISTING',
+            targetId: _listing!.id,
+            reason: reasonController.text.trim(),
+          );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Report submitted to moderators.')),
+        );
+      }
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err.toString())));
+      }
+    }
+  }
+
   Future<void> _saveToWishlist() async {
     final auth = ref.read(authSessionProvider);
     if (!auth.isAuthenticated) {
@@ -111,12 +170,18 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
       appBar: AppBar(
         title: const Text('Book Details'),
         actions: [
-          if (_listing != null)
+          if (_listing != null) ...[
             IconButton(
               icon: const Icon(Icons.bookmark_add_outlined),
               tooltip: 'Save to wishlist',
               onPressed: _saveToWishlist,
             ),
+            IconButton(
+              icon: const Icon(Icons.flag_outlined),
+              tooltip: 'Report listing',
+              onPressed: _reportListing,
+            ),
+          ],
         ],
       ),
       body: _loading
@@ -216,6 +281,13 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
                       ),
                     ),
                     const SizedBox(height: 14),
+                    if (_listing!.listingType == 'SALE') ...[
+                      const BookBridgeNoticeBanner(
+                        message:
+                            'Online payments are deferred; coordinate safe campus pickup or direct handover with the seller.',
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     FilledButton(
                       onPressed: _submitting ? null : _sendRequest,
                       child: Padding(
@@ -230,6 +302,12 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
                                       : 'Send Purchase Request',
                         ),
                       ),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: _startChat,
+                      icon: const Icon(Icons.chat_bubble_outline),
+                      label: const Text('Chat Privately with Owner'),
                     ),
                   ],
                 ),

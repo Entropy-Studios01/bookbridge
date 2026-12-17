@@ -1,9 +1,17 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/state_widgets.dart';
 import '../auth/auth_provider.dart';
+import 'chat_socket_service.dart';
+
+final chatSocketServiceProvider = Provider<ChatSocketService>((ref) {
+  final service = ChatSocketService();
+  ref.onDispose(service.dispose);
+  return service;
+});
 
 class MessagesScreen extends ConsumerWidget {
   const MessagesScreen({super.key});
@@ -11,8 +19,43 @@ class MessagesScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authSessionProvider);
+    final socketService = ref.read(chatSocketServiceProvider);
+
+    if (auth.isAuthenticated && auth.accessToken != null) {
+      socketService.ensureConnected(auth.accessToken!);
+    } else {
+      socketService.disconnect();
+    }
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Messages', style: TextStyle(fontWeight: FontWeight.w700))),
+      appBar: AppBar(
+        title: const Text('Messages', style: TextStyle(fontWeight: FontWeight.w700)),
+        actions: [
+          if (auth.isAuthenticated)
+            StreamBuilder<ChatSocketStatus>(
+              stream: socketService.statusStream,
+              initialData: socketService.status,
+              builder: (_, snap) {
+                final status = snap.data ?? ChatSocketStatus.disconnected;
+                final label = status == ChatSocketStatus.connected
+                    ? 'Live'
+                    : status == ChatSocketStatus.reconnecting || status == ChatSocketStatus.connecting
+                        ? 'Syncing'
+                        : 'REST';
+                final color = status == ChatSocketStatus.connected
+                    ? const Color(0xFF047857)
+                    : BookBridgeColors.inkMuted;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: Chip(
+                    label: Text(label, style: TextStyle(fontSize: 11, color: color)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: auth.isAuthenticated
@@ -117,6 +160,7 @@ class _ChatSheet extends ConsumerStatefulWidget {
 
 class _ChatSheetState extends ConsumerState<_ChatSheet> {
   final TextEditingController _controller = TextEditingController();
+  StreamSubscription<Map<String, dynamic>>? _msgSub;
   List<dynamic> _messages = [];
   bool _loading = true;
   bool _sending = false;
@@ -124,11 +168,28 @@ class _ChatSheetState extends ConsumerState<_ChatSheet> {
   @override
   void initState() {
     super.initState();
+    final socket = ref.read(chatSocketServiceProvider);
+    socket.ensureConnected(widget.accessToken);
+    socket.joinConversation(widget.conversationId);
+    _msgSub = socket.messageStream.listen((incoming) {
+      if (incoming['conversationId']?.toString() != widget.conversationId) return;
+      final incomingId = incoming['id']?.toString();
+      if (!mounted) return;
+      setState(() {
+        final alreadyPresent =
+            incomingId != null && _messages.any((m) => (m as Map)['id']?.toString() == incomingId);
+        if (!alreadyPresent) {
+          _messages = [..._messages, incoming];
+        }
+      });
+      socket.markRead(widget.conversationId);
+    });
     _load();
   }
 
   @override
   void dispose() {
+    _msgSub?.cancel();
     _controller.dispose();
     super.dispose();
   }
@@ -136,8 +197,13 @@ class _ChatSheetState extends ConsumerState<_ChatSheet> {
   Future<void> _load() async {
     try {
       final api = ref.read(apiClientProvider);
+      final socket = ref.read(chatSocketServiceProvider);
       final rows = await api.getConversationMessages(widget.accessToken, widget.conversationId);
+      for (final row in rows) {
+        if (row is Map) socket.rememberMessageId(row['id']?.toString());
+      }
       await api.markConversationRead(widget.accessToken, widget.conversationId).catchError((_) {});
+      socket.markRead(widget.conversationId);
       if (mounted) setState(() => _messages = rows);
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -149,9 +215,24 @@ class _ChatSheetState extends ConsumerState<_ChatSheet> {
     if (text.isEmpty || _sending) return;
     setState(() => _sending = true);
     try {
-      await ref
+      final socket = ref.read(chatSocketServiceProvider);
+      final ackMsg = await socket.sendMessage(widget.conversationId, text);
+      if (ackMsg != null) {
+        _controller.clear();
+        if (mounted) {
+          setState(() {
+            final id = ackMsg['id']?.toString();
+            final exists = id != null && _messages.any((m) => (m as Map)['id']?.toString() == id);
+            if (!exists) _messages = [..._messages, ackMsg];
+          });
+        }
+        return;
+      }
+
+      final created = await ref
           .read(apiClientProvider)
           .sendChatMessage(widget.accessToken, widget.conversationId, text);
+      socket.rememberMessageId(created['id']?.toString());
       _controller.clear();
       await _load();
     } catch (err) {
@@ -169,7 +250,7 @@ class _ChatSheetState extends ConsumerState<_ChatSheet> {
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
       child: SizedBox(
-        height: 420,
+        height: 440,
         child: Column(
           children: [
             Text(widget.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
@@ -183,7 +264,8 @@ class _ChatSheetState extends ConsumerState<_ChatSheet> {
                           itemCount: _messages.length,
                           itemBuilder: (_, idx) {
                             final msg = _messages[idx] as Map<String, dynamic>;
-                            final text = msg['messageText']?.toString() ?? msg['body']?.toString() ?? '';
+                            final text =
+                                msg['messageText']?.toString() ?? msg['body']?.toString() ?? '';
                             return ListTile(
                               dense: true,
                               title: Text(text),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/widgets/state_widgets.dart';
 import '../auth/auth_provider.dart';
 
@@ -18,23 +19,105 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   final _titleController = TextEditingController();
   final _authorController = TextEditingController();
   final _subjectController = TextEditingController();
+  final _isbnController = TextEditingController();
   final _priceController = TextEditingController();
   final _cityController = TextEditingController();
   final _stateController = TextEditingController();
   final _descController = TextEditingController();
   bool _submitting = false;
+  bool _lookingUpIsbn = false;
+  bool _suggesting = false;
+  Map<String, dynamic>? _suggestion;
   String? _error;
+  String? _notice;
 
   @override
   void dispose() {
     _titleController.dispose();
     _authorController.dispose();
     _subjectController.dispose();
+    _isbnController.dispose();
     _priceController.dispose();
     _cityController.dispose();
     _stateController.dispose();
     _descController.dispose();
     super.dispose();
+  }
+
+  Future<void> _lookupIsbn() async {
+    final isbn = _isbnController.text.trim();
+    if (isbn.isEmpty || _lookingUpIsbn) return;
+    setState(() {
+      _lookingUpIsbn = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final res = await ref.read(apiClientProvider).lookupBookByIsbn(isbn);
+      final source = res['source']?.toString() ?? 'NOT_FOUND';
+      if (source == 'NOT_FOUND') {
+        if (mounted) {
+          setState(() => _notice = 'ISBN checksum valid, but no public match found.');
+        }
+        return;
+      }
+      if (res['title'] != null && _titleController.text.trim().isEmpty) {
+        _titleController.text = res['title'].toString();
+      }
+      if (res['author'] != null && _authorController.text.trim().isEmpty) {
+        _authorController.text = res['author'].toString();
+      }
+      if (res['subject'] != null && _subjectController.text.trim().isEmpty) {
+        _subjectController.text = res['subject'].toString();
+      }
+      if (mounted) {
+        setState(() => _notice = 'Pre-filled details from $source.');
+      }
+    } catch (err) {
+      if (mounted) setState(() => _error = err.toString());
+    } finally {
+      if (mounted) setState(() => _lookingUpIsbn = false);
+    }
+  }
+
+  Future<void> _suggestMetadata() async {
+    final auth = ref.read(authSessionProvider);
+    if (!auth.isAuthenticated) {
+      context.push('/auth');
+      return;
+    }
+    if (_titleController.text.trim().length < 2) {
+      setState(() => _error = 'Enter at least 2 characters in Book Title first.');
+      return;
+    }
+    setState(() {
+      _suggesting = true;
+      _error = null;
+    });
+    try {
+      final res = await ref.read(apiClientProvider).suggestListingMetadata(
+            auth.accessToken!,
+            title: _titleController.text.trim(),
+            author: _authorController.text.trim(),
+            condition: _condition,
+            isbn: _isbnController.text.trim(),
+          );
+      if (res['suggestedSubject'] != null && _subjectController.text.trim().isEmpty) {
+        _subjectController.text = res['suggestedSubject'].toString();
+      }
+      final priceRange = res['suggestedPriceRangeInr'] as Map<String, dynamic>?;
+      if (_listingType == 'SALE' &&
+          _priceController.text.trim().isEmpty &&
+          priceRange != null &&
+          priceRange['median'] != null) {
+        _priceController.text = '${priceRange['median']}';
+      }
+      if (mounted) setState(() => _suggestion = res);
+    } catch (err) {
+      if (mounted) setState(() => _error = err.toString());
+    } finally {
+      if (mounted) setState(() => _suggesting = false);
+    }
   }
 
   Future<void> _submit() async {
@@ -56,6 +139,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
         'title': _titleController.text.trim(),
         'author': _authorController.text.trim(),
         'subject': _subjectController.text.trim(),
+        if (_isbnController.text.trim().isNotEmpty) 'isbn': _isbnController.text.trim(),
         'condition': _condition,
         'description': _descController.text.trim(),
         'city': _cityController.text.trim(),
@@ -79,6 +163,9 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authSessionProvider);
+    final priceRange = _suggestion?['suggestedPriceRangeInr'] as Map<String, dynamic>?;
+    final checklist = (_suggestion?['conditionChecklist'] as List<dynamic>?) ?? const [];
+
     return Scaffold(
       appBar: AppBar(title: const Text('List a Book', style: TextStyle(fontWeight: FontWeight.w700))),
       body: Form(
@@ -96,6 +183,10 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
               BookBridgeNoticeBanner(message: _error!, isError: true),
               const SizedBox(height: 12),
             ],
+            if (_notice != null) ...[
+              BookBridgeNoticeBanner(message: _notice!),
+              const SizedBox(height: 12),
+            ],
             SegmentedButton<String>(
               segments: const [
                 ButtonSegment(value: 'SALE', label: Text('Sell')),
@@ -106,12 +197,37 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
               onSelectionChanged: (val) => setState(() => _listingType = val.first),
             ),
             const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _isbnController,
+                    decoration: const InputDecoration(labelText: 'ISBN-10 or ISBN-13 (optional)'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: _lookingUpIsbn ? null : _lookupIsbn,
+                  child: Text(_lookingUpIsbn ? '...' : 'Lookup'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
             TextFormField(
               controller: _titleController,
               decoration: const InputDecoration(labelText: 'Book Title *'),
               validator: (v) => v == null || v.trim().length < 2 ? 'Enter book title' : null,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: _suggesting ? null : _suggestMetadata,
+                icon: const Icon(Icons.auto_awesome, size: 16),
+                label: Text(_suggesting ? 'Analyzing...' : 'Smart Fill Subject & Price'),
+              ),
+            ),
+            const SizedBox(height: 6),
             TextFormField(
               controller: _authorController,
               decoration: const InputDecoration(labelText: 'Author *'),
@@ -135,6 +251,43 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
               ],
               onChanged: (v) => setState(() => _condition = v ?? 'VERY_GOOD'),
             ),
+            if (_suggestion != null) ...[
+              const SizedBox(height: 10),
+              Card(
+                color: BookBridgeColors.forestTealLight,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Listing Assistant',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: BookBridgeColors.forestTeal,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      if (priceRange != null)
+                        Text(
+                          'Market range (${priceRange['sampleSize']} comparable): ₹${priceRange['min']} - ₹${priceRange['max']} (median ₹${priceRange['median']})',
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        )
+                      else
+                        const Text(
+                          'No comparable priced listings found yet.',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      for (final tip in checklist)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Text('• $tip', style: const TextStyle(fontSize: 12)),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             if (_listingType == 'SALE') ...[
               const SizedBox(height: 12),
               TextFormField(

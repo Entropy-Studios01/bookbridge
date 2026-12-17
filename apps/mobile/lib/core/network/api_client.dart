@@ -124,8 +124,12 @@ class UserSummaryModel {
 }
 
 class BookBridgeApiClient {
+  BookBridgeApiClient({http.Client? httpClient}) : _client = httpClient ?? http.Client();
+
+  final http.Client _client;
+
   Future<Map<String, dynamic>> checkHealth() async {
-    final res = await http
+    final res = await _client
         .get(Uri.parse('${AppConfig.apiBaseUrl}/health'))
         .timeout(const Duration(seconds: 5));
     if (res.statusCode != 200) {
@@ -135,7 +139,7 @@ class BookBridgeApiClient {
   }
 
   Future<Map<String, dynamic>> checkReadiness() async {
-    final res = await http
+    final res = await _client
         .get(Uri.parse('${AppConfig.apiBaseUrl}/health/ready'))
         .timeout(const Duration(seconds: 5));
     return jsonDecode(res.body) as Map<String, dynamic>;
@@ -329,6 +333,23 @@ class BookBridgeApiClient {
     );
   }
 
+  Future<Map<String, dynamic>> getMyProfile(String accessToken) {
+    return _sendJson(
+      'GET',
+      Uri.parse('${AppConfig.apiBaseUrl}/me/profile'),
+      token: accessToken,
+    );
+  }
+
+  Future<void> logout(String accessToken, String refreshToken) async {
+    await _sendJson(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/auth/logout'),
+      token: accessToken,
+      body: {'refreshToken': refreshToken},
+    );
+  }
+
   Future<Map<String, dynamic>> updateOrderStatus(
     String accessToken,
     String orderId,
@@ -410,6 +431,79 @@ class BookBridgeApiClient {
     return rows.map((e) => ListingModel.fromJson(e as Map<String, dynamic>)).toList();
   }
 
+  Future<Map<String, dynamic>> lookupBookByIsbn(String isbn) {
+    return _sendJson(
+      'GET',
+      Uri.parse('${AppConfig.apiBaseUrl}/books/isbn/${Uri.encodeComponent(isbn.trim())}'),
+    );
+  }
+
+  Future<Map<String, dynamic>> suggestListingMetadata(
+    String accessToken, {
+    required String title,
+    String? author,
+    String? condition,
+    String? isbn,
+  }) {
+    return _sendJson(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/listings/suggest-metadata'),
+      token: accessToken,
+      body: {
+        'title': title,
+        if (author != null && author.trim().isNotEmpty) 'author': author.trim(),
+        if (condition != null && condition.isNotEmpty) 'condition': condition,
+        if (isbn != null && isbn.trim().isNotEmpty) 'isbn': isbn.trim(),
+      },
+    );
+  }
+
+  Future<void> markAllNotificationsRead(String accessToken) async {
+    await _sendJson(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/me/notifications/read-all'),
+      token: accessToken,
+    );
+  }
+
+  Future<Map<String, dynamic>> submitReview(
+    String accessToken, {
+    required String orderRequestId,
+    required int rating,
+    String? comment,
+  }) {
+    return _sendJson(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/reviews'),
+      token: accessToken,
+      body: {
+        'orderRequestId': orderRequestId,
+        'rating': rating,
+        if (comment != null && comment.trim().isNotEmpty) 'comment': comment.trim(),
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> submitReport(
+    String accessToken, {
+    required String targetType,
+    required String targetId,
+    required String reason,
+    String? details,
+  }) {
+    return _sendJson(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/reports'),
+      token: accessToken,
+      body: {
+        'targetType': targetType,
+        'targetId': targetId,
+        'reason': reason,
+        if (details != null && details.trim().isNotEmpty) 'details': details.trim(),
+      },
+    );
+  }
+
   Future<void> addToWishlist(String accessToken, String listingId) async {
     await _sendJson(
       'POST',
@@ -451,17 +545,17 @@ class BookBridgeApiClient {
     late http.Response res;
     try {
       if (method == 'GET') {
-        res = await http.get(uri, headers: headers).timeout(const Duration(seconds: 8));
+        res = await _client.get(uri, headers: headers).timeout(const Duration(seconds: 8));
       } else if (method == 'POST') {
-        res = await http
+        res = await _client
             .post(uri, headers: headers, body: jsonEncode(body ?? {}))
             .timeout(const Duration(seconds: 8));
       } else if (method == 'PATCH') {
-        res = await http
+        res = await _client
             .patch(uri, headers: headers, body: body != null ? jsonEncode(body) : null)
             .timeout(const Duration(seconds: 8));
       } else if (method == 'DELETE') {
-        res = await http.delete(uri, headers: headers).timeout(const Duration(seconds: 8));
+        res = await _client.delete(uri, headers: headers).timeout(const Duration(seconds: 8));
       } else {
         throw ApiException('Unsupported method $method');
       }

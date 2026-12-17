@@ -117,6 +117,68 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
+  Future<void> _markAllNotificationsRead(String token) async {
+    try {
+      await ref.read(apiClientProvider).markAllNotificationsRead(token);
+      await _loadMemberData(token);
+    } catch (_) {
+      // Non-critical UI refresh error.
+    }
+  }
+
+  Future<void> _submitOrderReview(String token, String orderId) async {
+    int rating = 5;
+    final commentCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Leave Review'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<int>(
+                initialValue: rating,
+                decoration: const InputDecoration(labelText: 'Rating'),
+                items: [5, 4, 3, 2, 1]
+                    .map((n) => DropdownMenuItem(value: n, child: Text('$n Stars')))
+                    .toList(),
+                onChanged: (val) => setDialogState(() => rating = val ?? 5),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: commentCtrl,
+                decoration: const InputDecoration(labelText: 'Comment (optional)'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Publish')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref.read(apiClientProvider).submitReview(
+            token,
+            orderRequestId: orderId,
+            rating: rating,
+            comment: commentCtrl.text,
+          );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Review published!')),
+        );
+      }
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err.toString())));
+      }
+    }
+  }
+
   Future<void> _submitVerification(String token) async {
     if (_submittingVerification) return;
     setState(() => _submittingVerification = true);
@@ -332,6 +394,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 child: const Text('Confirm Received'),
                               ),
                             ),
+                          )
+                        else if (status == 'COMPLETED')
+                          Padding(
+                            padding: const EdgeInsets.only(right: 12, bottom: 6),
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: OutlinedButton(
+                                onPressed: () => _submitOrderReview(auth.accessToken!, orderId),
+                                child: const Text('Leave Review'),
+                              ),
+                            ),
                           ),
                       ],
                     ),
@@ -365,9 +438,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ],
             if (_notifications.isNotEmpty) ...[
               const SizedBox(height: 16),
-              const Text(
-                'Notifications',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Notifications',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                  TextButton(
+                    onPressed: () => _markAllNotificationsRead(auth.accessToken!),
+                    child: const Text('Mark all read'),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
               ..._notifications.take(4).map((raw) {
