@@ -1,0 +1,13 @@
+// BOOKBRIDGE Prisma Schema — Phase 0 Foundation
+// Business entities (User, Book, Listing, etc.) will be added in Phase 1 vertical slices
+// after Supabase database credentials are configured.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}

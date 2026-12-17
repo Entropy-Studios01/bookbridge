@@ -1,0 +1,26 @@
+{
+  "name": "bookbridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "BOOKBRIDGE — Book marketplace, donation, and exchange platform monorepo",
+  "workspaces": [
+    "apps/api",
+    "apps/web",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace=apps/api run start:dev",
+    "build:api": "npm --workspace=apps/api run build",
+    "lint:api": "npm --workspace=apps/api run lint",
+    "test:api": "npm --workspace=apps/api run test",
+    "test:api:e2e": "npm --workspace=apps/api run test:e2e",
+    "prisma:generate": "npm --workspace=apps/api run prisma:generate",
+    "prisma:migrate:dev": "npm --workspace=apps/api run prisma:migrate:dev",
+    "prisma:migrate:deploy": "npm --workspace=apps/api run prisma:migrate:deploy",
+    "format:check": "prettier --check \"apps/api/src/**/*.ts\" \"apps/api/test/**/*.ts\" \"*.md\""
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}
