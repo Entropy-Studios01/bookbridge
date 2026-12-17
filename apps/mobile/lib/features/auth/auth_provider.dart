@@ -69,6 +69,23 @@ class AuthNotifier extends Notifier<AuthSessionState> {
     }
   }
 
+  Future<bool> refreshSession() async {
+    final refresh = state.refreshToken;
+    if (refresh == null || refresh.isEmpty) return false;
+    try {
+      final data = await _api.refreshTokens(refresh);
+      state = AuthSessionState(
+        accessToken: data['accessToken']?.toString(),
+        refreshToken: data['refreshToken']?.toString(),
+        user: UserSummaryModel.fromJson(data['user'] as Map<String, dynamic>),
+      );
+      return true;
+    } catch (_) {
+      state = const AuthSessionState();
+      return false;
+    }
+  }
+
   void logout() {
     state = const AuthSessionState();
   }

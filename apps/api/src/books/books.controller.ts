@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -20,8 +21,10 @@ import { BooksService } from './books.service';
 import {
   BookResponseDto,
   CreateBookDto,
+  IsbnLookupResponseDto,
   PaginatedBooksResponseDto,
   QueryBooksDto,
+  UpdateBookDto,
 } from './dto/books.dto';
 
 @ApiTags('Books & Categories')
@@ -42,6 +45,15 @@ export class BooksController {
     return this.booksService.findAll(query);
   }
 
+  @Get('books/isbn/:isbn')
+  @ApiOperation({
+    summary: 'Lookup book metadata by ISBN-10 or ISBN-13 (local catalog + Open Library)',
+  })
+  @ApiOkResponse({ type: IsbnLookupResponseDto })
+  lookupByIsbn(@Param('isbn') isbn: string): Promise<IsbnLookupResponseDto> {
+    return this.booksService.lookupByIsbn(isbn);
+  }
+
   @Get('books/:id')
   @ApiOperation({ summary: 'Get book catalog entry by ID' })
   @ApiOkResponse({ type: BookResponseDto })
@@ -56,5 +68,17 @@ export class BooksController {
   @ApiCreatedResponse({ type: BookResponseDto })
   create(@Body() dto: CreateBookDto): Promise<BookResponseDto> {
     return this.booksService.create(dto);
+  }
+
+  @Patch('books/:id')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Update a book catalog entry' })
+  @ApiOkResponse({ type: BookResponseDto })
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateBookDto,
+  ): Promise<BookResponseDto> {
+    return this.booksService.update(id, dto);
   }
 }

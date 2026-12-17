@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/config/app_config.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/state_widgets.dart';
@@ -33,7 +34,8 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
       _error = null;
     });
     try {
-      final item = await ref.read(apiClientProvider).getListing(widget.listingId);
+      final token = ref.read(authSessionProvider).accessToken;
+      final item = await ref.read(apiClientProvider).getListing(widget.listingId, accessToken: token);
       if (mounted) setState(() => _listing = item);
     } catch (err) {
       if (mounted) setState(() => _error = err.toString());
@@ -51,6 +53,16 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
     if (_listing == null) return;
     setState(() => _submitting = true);
     try {
+      if (_listing!.listingType == 'EXCHANGE') {
+        await ref.read(apiClientProvider).startOrGetConversation(auth.accessToken!, _listing!.id);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Conversation started! Check Messages to propose your exchange.')),
+          );
+          context.go('/messages');
+        }
+        return;
+      }
       await ref.read(apiClientProvider).createRequest(
             accessToken: auth.accessToken!,
             listingId: _listing!.id,
@@ -72,10 +84,41 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
     }
   }
 
+  Future<void> _saveToWishlist() async {
+    final auth = ref.read(authSessionProvider);
+    if (!auth.isAuthenticated) {
+      context.push('/auth');
+      return;
+    }
+    if (_listing == null) return;
+    try {
+      await ref.read(apiClientProvider).addToWishlist(auth.accessToken!, _listing!.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Saved to wishlist')),
+        );
+      }
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err.toString())));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Book Details')),
+      appBar: AppBar(
+        title: const Text('Book Details'),
+        actions: [
+          if (_listing != null)
+            IconButton(
+              icon: const Icon(Icons.bookmark_add_outlined),
+              tooltip: 'Save to wishlist',
+              onPressed: _saveToWishlist,
+            ),
+        ],
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null || _listing == null
@@ -89,6 +132,32 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
+                    if (_listing!.imageUrls.isNotEmpty) ...[
+                      SizedBox(
+                        height: 190,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: _listing!.imageUrls.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 10),
+                          itemBuilder: (_, idx) => ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: Image.network(
+                              AppConfig.resolveMediaUrl(_listing!.imageUrls[idx]) ?? '',
+                              width: 150,
+                              height: 190,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => Container(
+                                width: 150,
+                                height: 190,
+                                color: BookBridgeColors.forestTealLight,
+                                child: const Icon(Icons.menu_book_outlined, size: 36),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     Card(
                       child: Padding(
                         padding: const EdgeInsets.all(16),
@@ -121,6 +190,17 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
                             ),
                             const Divider(height: 24),
                             Text(_listing!.description),
+                            if (_listing!.wantedExchangeNotes != null &&
+                                _listing!.wantedExchangeNotes!.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Text(
+                                'Looking for: ${_listing!.wantedExchangeNotes}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: BookBridgeColors.forestTeal,
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 14),
                             Wrap(
                               spacing: 8,
@@ -145,7 +225,9 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
                               ? 'Sending...'
                               : _listing!.listingType == 'DONATION'
                                   ? 'Request Donated Book'
-                                  : 'Send Purchase Request',
+                                  : _listing!.listingType == 'EXCHANGE'
+                                      ? 'Message to Propose Exchange'
+                                      : 'Send Purchase Request',
                         ),
                       ),
                     ),

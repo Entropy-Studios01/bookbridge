@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -40,5 +49,11 @@ export class ConversationsController {
     @Body() dto: SendMessageDto,
   ) {
     return this.conversationsService.sendMessage(id, userId, dto);
+  }
+
+  @Patch(':id/read')
+  @ApiOperation({ summary: 'Mark conversation messages as read for current participant' })
+  markRead(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
+    return this.conversationsService.markRead(id, userId);
   }
 }

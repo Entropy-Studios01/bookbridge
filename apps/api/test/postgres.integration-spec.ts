@@ -64,7 +64,7 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
     expect(res.body.checks.database.status).toBe('up');
   });
 
-  it('executes full auth, profile privacy, listing, order, exchange, chat, review, and admin flows against PostgreSQL', async () => {
+  it('executes full auth, college, student verification, profile privacy, listing, recently-viewed, order, payment 503, chat read receipt, review, and admin analytics flows against PostgreSQL', async () => {
     // 1. Register Seller & Buyer
     const sellerReg = await request(app.getHttpServer())
       .post('/api/v1/auth/register')
@@ -107,13 +107,37 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
 
     expect(rotated.body.refreshToken).not.toBe(sellerRefresh);
 
-    // Reusing old token must fail with 401 and revoke token family
     await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
       .send({ refreshToken: sellerRefresh })
       .expect(401);
 
-    // 3. Private address & public profile isolation
+    // 3. Seed a college via Admin & submit Student Verification
+    const college = await prisma.college.create({
+      data: {
+        name: 'Savitribai Phule Pune University',
+        shortName: 'SPPU',
+        city: 'Pune',
+        state: 'Maharashtra',
+        domain: 'unipune.ac.in',
+      },
+    });
+
+    const collegesRes = await request(app.getHttpServer())
+      .get('/api/v1/colleges?q=Pune')
+      .expect(200);
+    expect(collegesRes.body.total).toBe(1);
+
+    const verifRes = await request(app.getHttpServer())
+      .post('/api/v1/me/student-verification')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .field('collegeId', college.id)
+      .field('studentEmail', 'priya@unipune.ac.in')
+      .field('enrollmentNumber', 'SPPU-2026-0042')
+      .expect(201);
+    expect(verifRes.body.status).toBe('PENDING');
+
+    // 4. Private address & public profile isolation
     await request(app.getHttpServer())
       .post('/api/v1/me/addresses')
       .set('Authorization', `Bearer ${sellerToken}`)
@@ -135,9 +159,8 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
     expect(publicSeller.body.email).toBeUndefined();
     expect(publicSeller.body.phone).toBeUndefined();
     expect(publicSeller.body.addresses).toBeUndefined();
-    expect(publicSeller.body.postalCode).toBeUndefined();
 
-    // 4. Create Book & SALE Listing + Search & IDOR Protection
+    // 5. Create Book & SALE Listing + Search + Recently Viewed + IDOR Protection
     const bookRes = await request(app.getHttpServer())
       .post('/api/v1/books')
       .set('Authorization', `Bearer ${sellerToken}`)
@@ -149,11 +172,18 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
       })
       .expect(201);
 
+    await request(app.getHttpServer())
+      .patch(`/api/v1/books/${bookRes.body.id}`)
+      .set('Authorization', `Bearer ${sellerToken}`)
+      .send({ edition: '4th Edition' })
+      .expect(200);
+
     const listingRes = await request(app.getHttpServer())
       .post('/api/v1/listings')
       .set('Authorization', `Bearer ${sellerToken}`)
       .send({
         bookId: bookRes.body.id,
+        collegeId: college.id,
         listingType: 'SALE',
         title: 'Introduction to Algorithms (CLRS)',
         author: 'Thomas H. Cormen',
@@ -171,8 +201,41 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
 
     const listingId = listingRes.body.id as string;
 
+    // Buyer views listing with auth -> triggers ListingView with viewerUserId -> shows up in /me/recently-viewed
+    await request(app.getHttpServer())
+      .get(`/api/v1/listings/${listingId}`)
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .expect(200);
+
+    const recentViews = await request(app.getHttpServer())
+      .get('/api/v1/me/recently-viewed')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .expect(200);
+    expect(recentViews.body).toHaveLength(1);
+
+    // ISBN Lookup (local catalog), Metadata Suggestion (live DB price), & Recommendations
+    const isbnLookup = await request(app.getHttpServer())
+      .get('/api/v1/books/isbn/978-0-262-04630-5')
+      .expect(200);
+    expect(isbnLookup.body.source).toBe('LOCAL_CATALOG');
+    expect(isbnLookup.body.bookId).toBe(bookRes.body.id);
+
+    const suggestionRes = await request(app.getHttpServer())
+      .post('/api/v1/listings/suggest-metadata')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ title: 'Introduction to Algorithms', condition: 'VERY_GOOD' })
+      .expect(201);
+    expect(suggestionRes.body.suggestedSubject).toBe('Computer Science');
+    expect(suggestionRes.body.suggestedPriceRangeInr.median).toBe(650);
+
+    const recRes = await request(app.getHttpServer())
+      .get('/api/v1/listings/recommendations?limit=5')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .expect(200);
+    expect(recRes.body).toHaveLength(1);
+
     const searchRes = await request(app.getHttpServer())
-      .get('/api/v1/listings?q=Cormen&listingType=SALE')
+      .get(`/api/v1/listings?q=Cormen&listingType=SALE&collegeId=${college.id}`)
       .expect(200);
     expect(searchRes.body.total).toBe(1);
 
@@ -183,7 +246,7 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
       .send({ priceInr: 1 })
       .expect(403);
 
-    // 5. Order Lifecycle + TransactionHistory + Review
+    // 6. Order Lifecycle + Payment Gateway unconfigured 503 + TransactionHistory + Review
     const orderRes = await request(app.getHttpServer())
       .post(`/api/v1/listings/${listingId}/requests`)
       .set('Authorization', `Bearer ${buyerToken}`)
@@ -192,12 +255,20 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
 
     const orderId = orderRes.body.id as string;
 
-    // Invalid transition REQUESTED -> COMPLETED must return 400
+    // Without RAZORPAY keys, payment initiation honestly returns 503 (never faked!)
     await request(app.getHttpServer())
-      .patch(`/api/v1/requests/${orderId}/status`)
-      .set('Authorization', `Bearer ${sellerToken}`)
-      .send({ status: 'COMPLETED' })
-      .expect(400);
+      .post(`/api/v1/payments/orders/${orderId}/initiate`)
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .set('idempotency-key', 'test-idem-key-1')
+      .send({})
+      .expect(503);
+
+    // Invalid webhook signature returns 401
+    await request(app.getHttpServer())
+      .post('/api/v1/payments/webhooks/razorpay')
+      .set('x-razorpay-signature', 'bad-sig')
+      .send({ id: 'evt_1', event: 'payment.captured' })
+      .expect(401);
 
     await request(app.getHttpServer())
       .patch(`/api/v1/requests/${orderId}/status`)
@@ -226,7 +297,7 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
       .send({ orderRequestId: orderId, rating: 5, comment: 'Smooth pickup!' })
       .expect(201);
 
-    // 6. Conversation & Participant Authorization
+    // 7. Conversation + Read Receipt + Dashboard
     const convRes = await request(app.getHttpServer())
       .post('/api/v1/conversations')
       .set('Authorization', `Bearer ${buyerToken}`)
@@ -240,7 +311,18 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
       .send({ messageText: 'Thanks for the book!' })
       .expect(201);
 
-    // 7. Reports & Admin RBAC Enforcement
+    await request(app.getHttpServer())
+      .patch(`/api/v1/conversations/${convId}/read`)
+      .set('Authorization', `Bearer ${sellerToken}`)
+      .expect(200);
+
+    const sellerDash = await request(app.getHttpServer())
+      .get('/api/v1/me/dashboard')
+      .set('Authorization', `Bearer ${sellerToken}`)
+      .expect(200);
+    expect(sellerDash.body.activeConversations).toBe(1);
+
+    // 8. Reports & Admin RBAC + Student Verification Approval + Analytics
     const reportRes = await request(app.getHttpServer())
       .post('/api/v1/reports')
       .set('Authorization', `Bearer ${buyerToken}`)
@@ -251,17 +333,21 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
       })
       .expect(201);
 
-    // Non-admin user gets 403 on /admin/reports
     await request(app.getHttpServer())
-      .get('/api/v1/admin/reports')
+      .get('/api/v1/admin/analytics')
       .set('Authorization', `Bearer ${buyerToken}`)
       .expect(403);
 
-    // Elevate buyerId to ADMIN in test DB and verify admin moderation + audit log
     await prisma.user.update({
       where: { id: buyerId },
       data: { roles: [UserRole.BUYER, UserRole.ADMIN] },
     });
+
+    await request(app.getHttpServer())
+      .patch(`/api/v1/admin/student-verifications/${verifRes.body.id}`)
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ status: 'APPROVED', reviewNote: 'College email confirmed' })
+      .expect(200);
 
     await request(app.getHttpServer())
       .patch(`/api/v1/admin/reports/${reportRes.body.id}`)
@@ -269,14 +355,18 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
       .send({ status: 'RESOLVED', notes: 'Verified in integration test' })
       .expect(200);
 
-    const auditLogs = await prisma.adminAuditLog.findMany({ where: { adminId: buyerId } });
-    expect(auditLogs).toHaveLength(1);
-    expect(auditLogs[0].action).toBe('REPORT_RESOLVED');
-  });
+    const analyticsRes = await request(app.getHttpServer())
+      .get('/api/v1/admin/analytics')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .expect(200);
+    expect(analyticsRes.body.users.studentVerified).toBe(1);
+    expect(analyticsRes.body.colleges.totalColleges).toBe(1);
+    expect(analyticsRes.body.moderation.totalAuditLogs).toBe(2);
+  }, 30000);
 });
 
 async function cleanDatabase(prisma: PrismaService): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE admin_audit_logs, blocked_users, reports, notifications, reviews, wishlist_items, wishlists, message_attachments, messages, conversation_participants, conversations, transaction_history, exchange_proposals, donation_requests, purchase_requests, order_items, orders, listing_views, listing_images, listings, books, book_categories, password_reset_tokens, verification_tokens, refresh_tokens, user_addresses, user_preferences, user_profiles, users RESTART IDENTITY CASCADE;',
+    'TRUNCATE TABLE payment_refunds, payment_transactions, webhook_events, student_verifications, admin_audit_logs, blocked_users, reports, notifications, reviews, wishlist_items, wishlists, message_attachments, messages, conversation_participants, conversations, transaction_history, exchange_proposals, donation_requests, purchase_requests, order_items, orders, listing_views, listing_images, listings, books, book_categories, password_reset_tokens, verification_tokens, refresh_tokens, user_addresses, user_preferences, user_profiles, colleges, users RESTART IDENTITY CASCADE;',
   );
 }

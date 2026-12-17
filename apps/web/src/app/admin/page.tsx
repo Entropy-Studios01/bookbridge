@@ -5,16 +5,12 @@ import { Shield } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
 import { EmptyState, ErrorBanner, LoadingSpinner, SuccessBanner } from '@/components/state-banners';
 import { bookbridgeApi } from '@/lib/api-client';
-import type { ReportStatus } from '@/lib/types';
+import type { PlatformAnalytics, ReportStatus, StudentVerificationItem } from '@/lib/types';
 
 export default function AdminDashboardPage() {
   const { user, isLoading } = useAuth();
-  const [overview, setOverview] = useState<{
-    activeUsers: number;
-    availableListings: number;
-    openReports: number;
-    totalOrders: number;
-  } | null>(null);
+  const [analytics, setAnalytics] = useState<PlatformAnalytics | null>(null);
+  const [verifications, setVerifications] = useState<StudentVerificationItem[]>([]);
   const [reports, setReports] = useState<
     Array<{
       id: string;
@@ -53,12 +49,14 @@ export default function AdminDashboardPage() {
     setLoading(true);
     setError(null);
     try {
-      const [ov, rep, logs] = await Promise.all([
-        bookbridgeApi.adminOverview(),
+      const [an, ver, rep, logs] = await Promise.all([
+        bookbridgeApi.adminAnalytics(),
+        bookbridgeApi.adminPendingVerifications(),
         bookbridgeApi.adminReports(),
         bookbridgeApi.adminAuditLogs(),
       ]);
-      setOverview(ov);
+      setAnalytics(an);
+      setVerifications(ver);
       setReports(rep);
       setAuditLogs(logs);
     } catch (err) {
@@ -80,13 +78,15 @@ export default function AdminDashboardPage() {
     }
 
     Promise.all([
-      bookbridgeApi.adminOverview(),
+      bookbridgeApi.adminAnalytics(),
+      bookbridgeApi.adminPendingVerifications(),
       bookbridgeApi.adminReports(),
       bookbridgeApi.adminAuditLogs(),
     ])
-      .then(([ov, rep, logs]) => {
+      .then(([an, ver, rep, logs]) => {
         if (!active) return;
-        setOverview(ov);
+        setAnalytics(an);
+        setVerifications(ver);
         setReports(rep);
         setAuditLogs(logs);
       })
@@ -114,6 +114,18 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const reviewVerification = async (id: string, status: 'APPROVED' | 'REJECTED') => {
+    setError(null);
+    setSuccess(null);
+    try {
+      await bookbridgeApi.adminReviewVerification(id, { status });
+      setSuccess(`Student verification marked ${status}.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Verification review failed');
+    }
+  };
+
   if (isLoading) {
     return (
       <div className="bookbridge-container py-12">
@@ -127,7 +139,7 @@ export default function AdminDashboardPage() {
       <div className="bookbridge-container max-w-2xl py-12">
         <EmptyState
           title="Admin role required"
-          description="Only authorized BOOKBRIDGE moderators and administrators can access moderation queues and audit logs."
+          description="Only authorized BOOKBRIDGE administrators can access analytics, student verification, and moderation queues."
         />
       </div>
     );
@@ -139,10 +151,10 @@ export default function AdminDashboardPage() {
         <Shield className="h-7 w-7 text-amberwarm-600" />
         <div>
           <h1 className="font-serif text-3xl font-bold text-ink-900">
-            Admin &amp; Moderation Dashboard
+            Admin, Analytics &amp; Moderation Dashboard
           </h1>
           <p className="text-sm text-ink-500">
-            Every moderation action is automatically persisted to the immutable audit log.
+            Real PostgreSQL analytics, campus verifications, and immutable moderation audit logs.
           </p>
         </div>
       </div>
@@ -154,33 +166,93 @@ export default function AdminDashboardPage() {
         <LoadingSpinner />
       ) : (
         <>
-          {overview ? (
+          {analytics ? (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
               <div className="bookbridge-card p-5">
-                <div className="text-2xl font-bold text-ink-900">{overview.activeUsers}</div>
-                <div className="text-xs text-ink-500">Active Users</div>
+                <div className="text-2xl font-bold text-ink-900">{analytics.users.totalActive}</div>
+                <div className="text-xs text-ink-500">
+                  Active Users ({analytics.users.studentVerified} student verified)
+                </div>
               </div>
               <div className="bookbridge-card p-5">
-                <div className="text-2xl font-bold text-ink-900">{overview.availableListings}</div>
-                <div className="text-xs text-ink-500">Available Listings</div>
+                <div className="text-2xl font-bold text-ink-900">
+                  {analytics.listings.totalAvailable}
+                </div>
+                <div className="text-xs text-ink-500">
+                  Available Listings ({analytics.colleges.totalColleges} colleges)
+                </div>
               </div>
               <div className="bookbridge-card p-5">
-                <div className="text-2xl font-bold text-amberwarm-600">{overview.openReports}</div>
+                <div className="text-2xl font-bold text-amberwarm-600">
+                  {analytics.moderation.openReports}
+                </div>
                 <div className="text-xs text-ink-500">Open Reports</div>
               </div>
               <div className="bookbridge-card p-5">
-                <div className="text-2xl font-bold text-ink-900">{overview.totalOrders}</div>
-                <div className="text-xs text-ink-500">Orders &amp; Requests</div>
+                <div className="text-2xl font-bold text-ink-900">
+                  {analytics.orders.total} (₹{analytics.orders.capturedRevenueInr})
+                </div>
+                <div className="text-xs text-ink-500">Orders &amp; Captured Volume</div>
               </div>
             </div>
           ) : null}
+
+          <section className="space-y-3">
+            <h2 className="font-serif text-xl font-semibold text-ink-900">
+              Pending Student Verifications
+            </h2>
+            {verifications.length > 0 ? (
+              <div className="space-y-3">
+                {verifications.map((ver) => (
+                  <div
+                    key={ver.id}
+                    className="bookbridge-card flex flex-wrap items-center justify-between gap-4 p-5"
+                  >
+                    <div>
+                      <div className="text-sm font-semibold text-ink-900">
+                        {ver.user?.profile?.name ?? ver.user?.email ?? ver.userId}
+                      </div>
+                      <p className="text-xs text-ink-500">
+                        {ver.college?.name ?? 'College unspecified'} · Email:{' '}
+                        {ver.studentEmail ?? '—'} · Enrollment: {ver.enrollmentNumber ?? '—'}
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void reviewVerification(ver.id, 'APPROVED')}
+                        className="bookbridge-btn-primary py-1.5 text-xs"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void reviewVerification(ver.id, 'REJECTED')}
+                        className="bookbridge-btn-secondary py-1.5 text-xs text-red-700"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <EmptyState
+                title="No pending student verifications"
+                description="Submitted student IDs and college emails awaiting review appear here."
+              />
+            )}
+          </section>
 
           <section className="space-y-3">
             <h2 className="font-serif text-xl font-semibold text-ink-900">Reports Queue</h2>
             {reports.length > 0 ? (
               <div className="space-y-3">
                 {reports.map((rep) => (
-                  <div key={rep.id} className="bookbridge-card flex flex-wrap items-center justify-between gap-4 p-5">
+                  <div
+                    key={rep.id}
+                    className="bookbridge-card flex flex-wrap items-center justify-between gap-4 p-5"
+                  >
                     <div>
                       <div className="text-sm font-semibold text-ink-900">
                         [{rep.targetType}] {rep.reason}
@@ -224,7 +296,10 @@ export default function AdminDashboardPage() {
             {auditLogs.length > 0 ? (
               <div className="bookbridge-card divide-y divide-paper-200">
                 {auditLogs.map((log) => (
-                  <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 p-4 text-xs">
+                  <div
+                    key={log.id}
+                    className="flex flex-wrap items-center justify-between gap-2 p-4 text-xs"
+                  >
                     <div>
                       <span className="font-semibold text-ink-900">{log.action}</span> on{' '}
                       <span>{log.targetType}</span> · by {log.admin.name}

@@ -19,6 +19,8 @@ class BrowseScreen extends ConsumerStatefulWidget {
 class _BrowseScreenState extends ConsumerState<BrowseScreen> {
   final TextEditingController _searchController = TextEditingController();
   late String _selectedType;
+  String? _selectedCollegeId;
+  List<dynamic> _colleges = [];
   String _sort = 'newest';
   List<ListingModel> _items = [];
   bool _loading = true;
@@ -31,7 +33,17 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
     if (widget.initialQuery != null) {
       _searchController.text = widget.initialQuery!;
     }
+    _fetchColleges();
     _fetchListings();
+  }
+
+  Future<void> _fetchColleges() async {
+    try {
+      final rows = await ref.read(apiClientProvider).getColleges();
+      if (mounted) setState(() => _colleges = rows);
+    } catch (_) {
+      // Campus filter stays optional when offline or in widget tests.
+    }
   }
 
   @override
@@ -62,6 +74,7 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
       final rows = await ref.read(apiClientProvider).discoverListings(
             q: _searchController.text,
             listingType: _selectedType,
+            collegeId: _selectedCollegeId,
             sort: _sort,
           );
       if (mounted) setState(() => _items = rows);
@@ -142,6 +155,31 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
                 }).toList(),
               ),
             ),
+            if (_colleges.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String?>(
+                initialValue: _selectedCollegeId,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Campus / College Filter',
+                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(value: null, child: Text('All campuses')),
+                  ..._colleges.map((c) {
+                    final item = c as Map<String, dynamic>;
+                    return DropdownMenuItem<String?>(
+                      value: item['id']?.toString(),
+                      child: Text(item['name']?.toString() ?? 'Campus'),
+                    );
+                  }),
+                ],
+                onChanged: (val) {
+                  setState(() => _selectedCollegeId = val);
+                  _fetchListings();
+                },
+              ),
+            ],
             const SizedBox(height: 12),
             if (_notice != null) ...[
               BookBridgeNoticeBanner(message: _notice!),

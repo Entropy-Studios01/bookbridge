@@ -250,3 +250,96 @@ export interface HealthReadiness {
     };
   };
 }
+
+export interface CollegeItem {
+  id: string;
+  name: string;
+  shortName: string | null;
+  city: string;
+  state: string;
+  domain: string | null;
+  verified: boolean;
+}
+
+export interface StudentVerificationItem {
+  id: string;
+  userId: string;
+  collegeId: string | null;
+  studentEmail: string | null;
+  enrollmentNumber: string | null;
+  documentUrl: string | null;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  reviewNote: string | null;
+  verifiedAt: string | null;
+  createdAt: string;
+  college?: { id: string; name: string; shortName: string | null } | null;
+  user?: {
+    id: string;
+    email: string;
+    profile?: { name: string } | null;
+  };
+}
+
+export interface UserDashboardSummary {
+  myActiveListings: number;
+  totalListingViews: number;
+  incomingOrdersPending: number;
+  outgoingOrdersActive: number;
+  unreadNotifications: number;
+  wishlistCount: number;
+  activeConversations: number;
+}
+
+export interface PlatformAnalytics {
+  users: { totalActive: number; verifiedEmails: number; studentVerified: number };
+  listings: {
+    totalAvailable: number;
+    byType: Record<string, number>;
+    byCondition: Record<string, number>;
+  };
+  orders: {
+    total: number;
+    byStatus: Record<string, number>;
+    capturedRevenueInr: number;
+  };
+  exchanges: { total: number; completed: number };
+  moderation: { openReports: number; resolvedReports: number; totalAuditLogs: number };
+  colleges: { totalColleges: number };
+}
+
+export interface PaymentTransactionItem {
+  id: string;
+  orderId: string;
+  provider: string;
+  providerOrderId: string;
+  providerPaymentId: string | null;
+  amountInr: number;
+  currency: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface IsbnLookupResult {
+  isbn: string;
+  source: 'LOCAL_CATALOG' | 'OPEN_LIBRARY' | 'NOT_FOUND';
+  title: string | null;
+  author: string | null;
+  publisher: string | null;
+  edition: string | null;
+  language: string | null;
+  subject: string | null;
+  publicationYear: number | null;
+  bookId: string | null;
+}
+
+export interface MetadataSuggestionResult {
+  suggestedSubject: string | null;
+  suggestedCourseOrExam: string | null;
+  suggestedPriceRangeInr: {
+    min: number;
+    median: number;
+    max: number;
+    sampleSize: number;
+  } | null;
+  conditionChecklist: string[];
+}

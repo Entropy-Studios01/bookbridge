@@ -6,12 +6,16 @@ import { Star } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
 import { EmptyState, ErrorBanner, LoadingSpinner, SuccessBanner } from '@/components/state-banners';
 import { bookbridgeApi } from '@/lib/api-client';
-import type { OrderRequestItem } from '@/lib/types';
+import type { OrderRequestItem, PaymentTransactionItem } from '@/lib/types';
 
 export function RequestsBoard({ mode }: { mode: 'PURCHASE' | 'DONATION' }) {
   const { user } = useAuth();
   const [outgoing, setOutgoing] = useState<OrderRequestItem[]>([]);
   const [incoming, setIncoming] = useState<OrderRequestItem[]>([]);
+  const [paymentsByOrder, setPaymentsByOrder] = useState<Record<string, PaymentTransactionItem>>({});
+  const [activePayment, setActivePayment] = useState<PaymentTransactionItem | null>(null);
+  const [providerPaymentId, setProviderPaymentId] = useState('');
+  const [providerSignature, setProviderSignature] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -24,12 +28,18 @@ export function RequestsBoard({ mode }: { mode: 'PURCHASE' | 'DONATION' }) {
     setLoading(true);
     setError(null);
     try {
-      const [outRows, inRows] = await Promise.all([
+      const [outRows, inRows, paymentRows] = await Promise.all([
         bookbridgeApi.getMyRequests(),
         bookbridgeApi.getIncomingRequests(),
+        mode === 'PURCHASE' ? bookbridgeApi.getMyPayments().catch(() => []) : Promise.resolve([]),
       ]);
       setOutgoing(outRows.filter((r) => r.requestType === mode));
       setIncoming(inRows.filter((r) => r.requestType === mode));
+      const nextMap: Record<string, PaymentTransactionItem> = {};
+      for (const tx of paymentRows) {
+        if (!nextMap[tx.orderId]) nextMap[tx.orderId] = tx;
+      }
+      setPaymentsByOrder(nextMap);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load requests');
     } finally {
@@ -40,11 +50,20 @@ export function RequestsBoard({ mode }: { mode: 'PURCHASE' | 'DONATION' }) {
   useEffect(() => {
     if (!user) return;
     let active = true;
-    Promise.all([bookbridgeApi.getMyRequests(), bookbridgeApi.getIncomingRequests()])
-      .then(([outRows, inRows]) => {
+    Promise.all([
+      bookbridgeApi.getMyRequests(),
+      bookbridgeApi.getIncomingRequests(),
+      mode === 'PURCHASE' ? bookbridgeApi.getMyPayments().catch(() => []) : Promise.resolve([]),
+    ])
+      .then(([outRows, inRows, paymentRows]) => {
         if (!active) return;
         setOutgoing(outRows.filter((r) => r.requestType === mode));
         setIncoming(inRows.filter((r) => r.requestType === mode));
+        const nextMap: Record<string, PaymentTransactionItem> = {};
+        for (const tx of paymentRows) {
+          if (!nextMap[tx.orderId]) nextMap[tx.orderId] = tx;
+        }
+        setPaymentsByOrder(nextMap);
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Unable to load requests');
@@ -66,6 +85,43 @@ export function RequestsBoard({ mode }: { mode: 'PURCHASE' | 'DONATION' }) {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Status update failed');
+    }
+  };
+
+  const initiatePayment = async (orderId: string) => {
+    setError(null);
+    setSuccess(null);
+    try {
+      const idempotencyKey = `web-order-${orderId}`;
+      const res = await bookbridgeApi.initiateOrderPayment(orderId, idempotencyKey);
+      setActivePayment(res);
+      setProviderPaymentId('');
+      setProviderSignature('');
+      setSuccess(`Gateway order created (${res.providerOrderId}). Complete verification below.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Payment initiation failed');
+    }
+  };
+
+  const handleVerifyPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activePayment) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      await bookbridgeApi.verifyOrderPayment({
+        providerOrderId: activePayment.providerOrderId,
+        providerPaymentId: providerPaymentId.trim(),
+        providerSignature: providerSignature.trim(),
+      });
+      setActivePayment(null);
+      setProviderPaymentId('');
+      setProviderSignature('');
+      setSuccess('Payment signature verified and order confirmed.');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Payment verification failed');
     }
   };
 
@@ -203,9 +259,22 @@ export function RequestsBoard({ mode }: { mode: 'PURCHASE' | 'DONATION' }) {
                   <p className="text-xs text-ink-500">
                     Owner: {req.owner?.name ?? 'User'} · {req.fulfilmentMethod} · Status:{' '}
                     <strong>{req.status}</strong>
+                    {paymentsByOrder[req.id]
+                      ? ` · Payment: ${paymentsByOrder[req.id].status} (₹${paymentsByOrder[req.id].amountInr})`
+                      : ''}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {mode === 'PURCHASE' &&
+                  (req.status === 'REQUESTED' || req.status === 'ACCEPTED') ? (
+                    <button
+                      type="button"
+                      onClick={() => void initiatePayment(req.id)}
+                      className="bookbridge-btn-primary py-1.5 text-xs"
+                    >
+                      Pay Online
+                    </button>
+                  ) : null}
                   {req.status === 'REQUESTED' || req.status === 'ACCEPTED' ? (
                     <button
                       type="button"
@@ -244,6 +313,47 @@ export function RequestsBoard({ mode }: { mode: 'PURCHASE' | 'DONATION' }) {
           />
         )}
       </section>
+
+      {activePayment ? (
+        <form onSubmit={handleVerifyPayment} className="bookbridge-card space-y-3 p-5">
+          <h3 className="font-serif text-lg font-semibold text-ink-900">
+            Verify Gateway Payment ({activePayment.providerOrderId})
+          </h3>
+          <p className="text-xs text-ink-600">
+            Amount: ₹{activePayment.amountInr} {activePayment.currency}. Enter the Razorpay payment ID and HMAC signature returned by checkout.
+          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <input
+              type="text"
+              required
+              value={providerPaymentId}
+              onChange={(e) => setProviderPaymentId(e.target.value)}
+              placeholder="pay_..."
+              className="bookbridge-input"
+            />
+            <input
+              type="text"
+              required
+              value={providerSignature}
+              onChange={(e) => setProviderSignature(e.target.value)}
+              placeholder="HMAC SHA-256 signature"
+              className="bookbridge-input"
+            />
+          </div>
+          <div className="flex gap-2">
+            <button type="submit" className="bookbridge-btn-primary text-xs">
+              Verify Payment
+            </button>
+            <button
+              type="button"
+              onClick={() => setActivePayment(null)}
+              className="bookbridge-btn-secondary text-xs"
+            >
+              Close
+            </button>
+          </div>
+        </form>
+      ) : null}
 
       {reviewTargetId ? (
         <form onSubmit={handleReview} className="bookbridge-card space-y-3 p-5">

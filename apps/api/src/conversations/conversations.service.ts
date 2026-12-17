@@ -130,6 +130,33 @@ export class ConversationsService {
     });
   }
 
+  async markRead(conversationId: string, userId: string): Promise<{ readAt: Date }> {
+    await this.assertParticipant(conversationId, userId);
+    const now = new Date();
+
+    await this.prisma.$transaction([
+      this.prisma.conversationParticipant.update({
+        where: {
+          conversationId_userId: {
+            conversationId,
+            userId,
+          },
+        },
+        data: { lastReadAt: now },
+      }),
+      this.prisma.message.updateMany({
+        where: {
+          conversationId,
+          senderId: { not: userId },
+          readAt: null,
+        },
+        data: { readAt: now },
+      }),
+    ]);
+
+    return { readAt: now };
+  }
+
   async sendMessage(conversationId: string, userId: string, dto: SendMessageDto) {
     const conversation = await this.assertParticipant(conversationId, userId);
     const otherParticipants = conversation.participants.filter((p) => p.userId !== userId);

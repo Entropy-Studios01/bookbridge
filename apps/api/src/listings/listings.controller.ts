@@ -26,12 +26,15 @@ import { Throttle } from '@nestjs/throttler';
 import { memoryStorage } from 'multer';
 import { AuthenticatedUser, CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../common/guards/optional-jwt-auth.guard';
 import {
   CreateListingDto,
   ListingImageResponseDto,
   ListingResponseDto,
+  MetadataSuggestionResponseDto,
   PaginatedListingsResponseDto,
   QueryListingsDto,
+  SuggestListingMetadataDto,
   UpdateListingDto,
 } from './dto/listings.dto';
 import { ListingsService } from './listings.service';
@@ -50,11 +53,38 @@ export class ListingsController {
     return this.listingsService.discover(query);
   }
 
+  @Get('listings/recommendations')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({ summary: 'Get personalized or popular book listing recommendations' })
+  @ApiOkResponse({ type: [ListingResponseDto] })
+  getRecommendations(
+    @CurrentUser('id') viewerUserId?: string,
+    @Query('limit') limit?: string,
+  ): Promise<ListingResponseDto[]> {
+    return this.listingsService.getRecommendations(viewerUserId, limit ? Number(limit) : 6);
+  }
+
+  @Post('listings/suggest-metadata')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary:
+      'Suggest subject, exam tag, condition checklist, and market price range from live listings',
+  })
+  @ApiOkResponse({ type: MetadataSuggestionResponseDto })
+  suggestMetadata(@Body() dto: SuggestListingMetadataDto): Promise<MetadataSuggestionResponseDto> {
+    return this.listingsService.suggestMetadata(dto);
+  }
+
   @Get('listings/:id')
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: 'Get single listing detail by ID' })
   @ApiOkResponse({ type: ListingResponseDto })
-  findOne(@Param('id', ParseUUIDPipe) id: string): Promise<ListingResponseDto> {
-    return this.listingsService.findOne(id);
+  findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') viewerUserId?: string,
+  ): Promise<ListingResponseDto> {
+    return this.listingsService.findOne(id, viewerUserId);
   }
 
   @Get('me/listings')
@@ -64,6 +94,15 @@ export class ListingsController {
   @ApiOkResponse({ type: [ListingResponseDto] })
   findMyListings(@CurrentUser('id') userId: string): Promise<ListingResponseDto[]> {
     return this.listingsService.findMyListings(userId);
+  }
+
+  @Get('me/recently-viewed')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Get recently viewed available listings for current user' })
+  @ApiOkResponse({ type: [ListingResponseDto] })
+  findRecentlyViewed(@CurrentUser('id') userId: string): Promise<ListingResponseDto[]> {
+    return this.listingsService.findRecentlyViewed(userId);
   }
 
   @Post('listings')

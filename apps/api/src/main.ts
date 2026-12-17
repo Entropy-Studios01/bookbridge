@@ -6,7 +6,7 @@ import { configureApp } from './app.setup';
 
 async function bootstrap(): Promise<void> {
   const logger = new Logger('Bootstrap');
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { rawBody: true });
 
   configureApp(app);
 

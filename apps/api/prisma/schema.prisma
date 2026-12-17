@@ -88,6 +88,31 @@ enum ReportStatus {
   DISMISSED
 }
 
+enum StudentVerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum PaymentProvider {
+  RAZORPAY
+  MANUAL_ADAPTER
+}
+
+enum PaymentStatus {
+  CREATED
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
 enum NotificationType {
   ORDER_REQUEST_CREATED
   ORDER_REQUEST_UPDATED
@@ -143,6 +168,9 @@ model User {
   blocksReceived            BlockedUser[]             @relation("BlockedTargetUser")
   notifications             Notification[]
   adminAuditLogs            AdminAuditLog[]           @relation("AdminActor")
+  studentVerifications      StudentVerification[]     @relation("StudentVerificationUser")
+  verificationsReviewed     StudentVerification[]     @relation("StudentVerificationReviewer")
+  payments                  PaymentTransaction[]      @relation("PayerTransactions")
 
   @@index([status])
   @@map("users")
@@ -151,6 +179,7 @@ model User {
 model UserProfile {
   id          String   @id @default(uuid()) @db.Uuid
   userId      String   @unique @map("user_id") @db.Uuid
+  collegeId   String?  @map("college_id") @db.Uuid
   name        String   @db.VarChar(120)
   bio         String?  @db.VarChar(500)
   avatarUrl   String?  @map("avatar_url") @db.VarChar(500)
@@ -159,10 +188,55 @@ model UserProfile {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  college College? @relation(fields: [collegeId], references: [id], onDelete: SetNull)
 
   @@index([city, state])
+  @@index([collegeId])
   @@map("user_profiles")
+}
+
+model College {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @unique @db.VarChar(200)
+  shortName String?  @map("short_name") @db.VarChar(40)
+  city      String   @db.VarChar(100)
+  state     String   @db.VarChar(100)
+  domain    String?  @unique @db.VarChar(120)
+  verified  Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  profiles      UserProfile[]
+  listings      Listing[]
+  verifications StudentVerification[]
+
+  @@index([city, state])
+  @@map("colleges")
+}
+
+model StudentVerification {
+  id               String                    @id @default(uuid()) @db.Uuid
+  userId           String                    @map("user_id") @db.Uuid
+  collegeId        String?                   @map("college_id") @db.Uuid
+  studentEmail     String?                   @map("student_email") @db.VarChar(255)
+  enrollmentNumber String?                   @map("enrollment_number") @db.VarChar(80)
+  documentUrl      String?                   @map("document_url") @db.VarChar(500)
+  documentKey      String?                   @map("document_key") @db.VarChar(255)
+  status           StudentVerificationStatus @default(PENDING)
+  reviewedById     String?                   @map("reviewed_by_id") @db.Uuid
+  reviewNote       String?                   @map("review_note") @db.VarChar(500)
+  verifiedAt       DateTime?                 @map("verified_at")
+  createdAt        DateTime                  @default(now()) @map("created_at")
+  updatedAt        DateTime                  @updatedAt @map("updated_at")
+
+  user       User     @relation("StudentVerificationUser", fields: [userId], references: [id], onDelete: Cascade)
+  college    College? @relation(fields: [collegeId], references: [id], onDelete: SetNull)
+  reviewedBy User?    @relation("StudentVerificationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([collegeId])
+  @@map("student_verifications")
 }
 
 model UserPreference {
@@ -295,6 +369,7 @@ model Listing {
   ownerId             String        @map("owner_id") @db.Uuid
   bookId              String?       @map("book_id") @db.Uuid
   categoryId          String?       @map("category_id") @db.Uuid
+  collegeId           String?       @map("college_id") @db.Uuid
   listingType         ListingType   @map("listing_type")
   title               String        @db.VarChar(255)
   author              String        @db.VarChar(200)
@@ -322,6 +397,7 @@ model Listing {
   owner                    User               @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   book                     Book?              @relation(fields: [bookId], references: [id], onDelete: SetNull)
   category                 BookCategory?      @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  college                  College?           @relation(fields: [collegeId], references: [id], onDelete: SetNull)
   images                   ListingImage[]
   views                    ListingView[]
   orders                   Order[]
@@ -336,6 +412,7 @@ model Listing {
   @@index([ownerId])
   @@index([bookId])
   @@index([categoryId])
+  @@index([collegeId])
   @@index([listingType, status])
   @@index([subject, language, condition])
   @@index([city, state])
@@ -399,6 +476,7 @@ model Order {
   donationRequest DonationRequest?
   history         TransactionHistory[]
   reviews         Review[]
+  payments        PaymentTransaction[]
 
   @@index([listingId])
   @@index([buyerId])
@@ -692,4 +770,63 @@ model AdminAuditLog {
   @@index([adminId, createdAt])
   @@index([targetType, targetId])
   @@map("admin_audit_logs")
+}
+
+// =============================================================================
+// 7. Payments, Refunds & Webhooks
+// =============================================================================
+
+model PaymentTransaction {
+  id                String          @id @default(uuid()) @db.Uuid
+  orderId           String          @map("order_id") @db.Uuid
+  payerId           String          @map("payer_id") @db.Uuid
+  provider          PaymentProvider @default(RAZORPAY)
+  providerOrderId   String?         @unique @map("provider_order_id") @db.VarChar(120)
+  providerPaymentId String?         @unique @map("provider_payment_id") @db.VarChar(120)
+  amountInr         Int             @map("amount_inr")
+  currency          String          @default("INR") @db.VarChar(10)
+  status            PaymentStatus   @default(CREATED)
+  idempotencyKey    String          @unique @map("idempotency_key") @db.VarChar(120)
+  metadata          Json?
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  order   Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  payer   User            @relation("PayerTransactions", fields: [payerId], references: [id], onDelete: Cascade)
+  refunds PaymentRefund[]
+
+  @@index([orderId])
+  @@index([payerId])
+  @@index([status])
+  @@map("payment_transactions")
+}
+
+model PaymentRefund {
+  id               String       @id @default(uuid()) @db.Uuid
+  paymentId        String       @map("payment_id") @db.Uuid
+  amountInr        Int          @map("amount_inr")
+  reason           String       @db.VarChar(300)
+  providerRefundId String?      @unique @map("provider_refund_id") @db.VarChar(120)
+  status           RefundStatus @default(PENDING)
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  payment PaymentTransaction @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+  @@map("payment_refunds")
+}
+
+model WebhookEvent {
+  id             String    @id @default(uuid()) @db.Uuid
+  provider       String    @db.VarChar(40)
+  eventId        String    @unique @map("event_id") @db.VarChar(160)
+  eventType      String    @map("event_type") @db.VarChar(100)
+  payload        Json
+  signatureValid Boolean   @default(false) @map("signature_valid")
+  processedAt    DateTime? @map("processed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([provider, eventType])
+  @@map("webhook_events")
 }

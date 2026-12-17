@@ -83,6 +83,46 @@ export class EnvironmentVariables {
   @IsOptional()
   MAX_IMAGE_SIZE_BYTES = 5242880;
 
+  @IsString()
+  @IsOptional()
+  REDIS_URL?: string;
+
+  @IsString()
+  @IsOptional()
+  S3_ENDPOINT?: string;
+
+  @IsString()
+  @IsOptional()
+  S3_REGION?: string;
+
+  @IsString()
+  @IsOptional()
+  S3_BUCKET?: string;
+
+  @IsString()
+  @IsOptional()
+  S3_ACCESS_KEY_ID?: string;
+
+  @IsString()
+  @IsOptional()
+  S3_SECRET_ACCESS_KEY?: string;
+
+  @IsString()
+  @IsOptional()
+  S3_PUBLIC_BASE_URL?: string;
+
+  @IsString()
+  @IsOptional()
+  RAZORPAY_KEY_ID?: string;
+
+  @IsString()
+  @IsOptional()
+  RAZORPAY_KEY_SECRET?: string;
+
+  @IsString()
+  @IsOptional()
+  RAZORPAY_WEBHOOK_SECRET?: string;
+
   @IsBooleanString()
   @IsOptional()
   SWAGGER_ENABLED = 'true';

@@ -5,7 +5,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 
-describe('BOOKBRIDGE API Phase 0–3 Routes (e2e)', () => {
+describe('BOOKBRIDGE API Routes & OpenAPI (e2e)', () => {
   let app: INestApplication;
 
   beforeAll(async () => {
@@ -51,11 +51,16 @@ describe('BOOKBRIDGE API Phase 0–3 Routes (e2e)', () => {
     });
   });
 
-  it('requires JWT authentication on private and admin endpoints', async () => {
+  it('requires JWT authentication on private, verification, payment, and admin endpoints', async () => {
     await request(app.getHttpServer()).get('/api/v1/me/profile').expect(401);
+    await request(app.getHttpServer()).get('/api/v1/me/dashboard').expect(401);
+    await request(app.getHttpServer()).get('/api/v1/me/recently-viewed').expect(401);
+    await request(app.getHttpServer()).get('/api/v1/me/student-verification').expect(401);
+    await request(app.getHttpServer()).get('/api/v1/me/payments').expect(401);
     await request(app.getHttpServer()).get('/api/v1/me/requests').expect(401);
     await request(app.getHttpServer()).get('/api/v1/conversations').expect(401);
     await request(app.getHttpServer()).get('/api/v1/admin/overview').expect(401);
+    await request(app.getHttpServer()).get('/api/v1/admin/analytics').expect(401);
   });
 
   it('POST /api/v1/auth/register rejects invalid or non-whitelisted fields', async () => {
@@ -72,18 +77,28 @@ describe('BOOKBRIDGE API Phase 0–3 Routes (e2e)', () => {
     expect(response.body.statusCode).toBe(400);
   });
 
-  it('GET /api/docs-json serves OpenAPI spec including Phase 1–3 endpoints', async () => {
+  it('GET /api/docs-json serves OpenAPI spec including all marketplace modules', async () => {
     const response = await request(app.getHttpServer()).get('/api/docs-json').expect(200);
 
     expect(response.body.info.title).toBe('BOOKBRIDGE API');
     expect(response.body.paths['/api/v1/health']).toBeDefined();
     expect(response.body.paths['/api/v1/auth/register']).toBeDefined();
+    expect(response.body.paths['/api/v1/colleges']).toBeDefined();
+    expect(response.body.paths['/api/v1/me/student-verification']).toBeDefined();
     expect(response.body.paths['/api/v1/listings']).toBeDefined();
+    expect(response.body.paths['/api/v1/listings/recommendations']).toBeDefined();
+    expect(response.body.paths['/api/v1/listings/suggest-metadata']).toBeDefined();
+    expect(response.body.paths['/api/v1/books/isbn/{isbn}']).toBeDefined();
+    expect(response.body.paths['/api/v1/me/recently-viewed']).toBeDefined();
+    expect(response.body.paths['/api/v1/me/dashboard']).toBeDefined();
     expect(response.body.paths['/api/v1/listings/{id}/requests']).toBeDefined();
     expect(response.body.paths['/api/v1/listings/{id}/exchange-proposals']).toBeDefined();
+    expect(response.body.paths['/api/v1/payments/orders/{orderId}/initiate']).toBeDefined();
     expect(response.body.paths['/api/v1/conversations']).toBeDefined();
+    expect(response.body.paths['/api/v1/conversations/{id}/read']).toBeDefined();
     expect(response.body.paths['/api/v1/me/wishlist']).toBeDefined();
     expect(response.body.paths['/api/v1/reports']).toBeDefined();
     expect(response.body.paths['/api/v1/admin/reports']).toBeDefined();
+    expect(response.body.paths['/api/v1/admin/analytics']).toBeDefined();
   });
 });

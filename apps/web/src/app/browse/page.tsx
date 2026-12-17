@@ -6,7 +6,7 @@ import { Filter, Search, X } from 'lucide-react';
 import { ListingCard } from '@/components/listing-card';
 import { EmptyState, ErrorBanner, LoadingCards } from '@/components/state-banners';
 import { bookbridgeApi } from '@/lib/api-client';
-import type { BookCondition, Listing, ListingType } from '@/lib/types';
+import type { BookCondition, CollegeItem, Listing, ListingType } from '@/lib/types';
 
 function BrowseContent() {
   const searchParams = useSearchParams();
@@ -22,6 +22,8 @@ function BrowseContent() {
   const [subject, setSubject] = useState(searchParams.get('subject') ?? '');
   const [language, setLanguage] = useState(searchParams.get('language') ?? '');
   const [city, setCity] = useState(searchParams.get('city') ?? '');
+  const [collegeId, setCollegeId] = useState(searchParams.get('collegeId') ?? '');
+  const [colleges, setColleges] = useState<CollegeItem[]>([]);
   const [minPrice, setMinPrice] = useState(searchParams.get('minPrice') ?? '');
   const [maxPrice, setMaxPrice] = useState(searchParams.get('maxPrice') ?? '');
   const [sort, setSort] = useState(searchParams.get('sort') ?? 'newest');
@@ -35,6 +37,21 @@ function BrowseContent() {
   useEffect(() => {
     let active = true;
     bookbridgeApi
+      .getColleges()
+      .then((res) => {
+        if (active) setColleges(res.items);
+      })
+      .catch(() => {
+        // Optional campus filter; fallback cleanly if unreachable.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    bookbridgeApi
       .discoverListings({
         q: q.trim() || undefined,
         listingType: listingType || undefined,
@@ -42,6 +59,7 @@ function BrowseContent() {
         subject: subject.trim() || undefined,
         language: language.trim() || undefined,
         city: city.trim() || undefined,
+        collegeId: collegeId || undefined,
         minPrice: minPrice ? Number(minPrice) : undefined,
         maxPrice: maxPrice ? Number(maxPrice) : undefined,
         sort,
@@ -63,7 +81,7 @@ function BrowseContent() {
     return () => {
       active = false;
     };
-  }, [city, condition, language, listingType, maxPrice, minPrice, page, q, sort, subject]);
+  }, [city, collegeId, condition, language, listingType, maxPrice, minPrice, page, q, sort, subject]);
 
   const applyFilters = (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,6 +93,7 @@ function BrowseContent() {
     if (subject.trim()) params.set('subject', subject.trim());
     if (language.trim()) params.set('language', language.trim());
     if (city.trim()) params.set('city', city.trim());
+    if (collegeId) params.set('collegeId', collegeId);
     if (minPrice) params.set('minPrice', minPrice);
     if (maxPrice) params.set('maxPrice', maxPrice);
     if (sort !== 'newest') params.set('sort', sort);
@@ -88,6 +107,7 @@ function BrowseContent() {
     setSubject('');
     setLanguage('');
     setCity('');
+    setCollegeId('');
     setMinPrice('');
     setMaxPrice('');
     setSort('newest');
@@ -211,6 +231,30 @@ function BrowseContent() {
                 className="bookbridge-input"
               />
             </div>
+
+            {colleges.length > 0 ? (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-ink-700">
+                  Campus / College
+                </label>
+                <select
+                  value={collegeId}
+                  onChange={(e) => {
+                    setCollegeId(e.target.value);
+                    setPage(1);
+                  }}
+                  className="bookbridge-input"
+                >
+                  <option value="">All campuses</option>
+                  {colleges.map((college) => (
+                    <option key={college.id} value={college.id}>
+                      {college.shortName ? `${college.shortName} — ` : ''}
+                      {college.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
 
             <div className="grid grid-cols-2 gap-2">
               <div>

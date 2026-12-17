@@ -16,7 +16,10 @@ describe('ListingsService', () => {
     };
     book: { findUnique: jest.Mock };
     listingImage: { create: jest.Mock; findFirst: jest.Mock; delete: jest.Mock };
-    listingView: { create: jest.Mock };
+    listingView: { create: jest.Mock; findMany: jest.Mock };
+    userPreference: { findUnique: jest.Mock };
+    userProfile: { findUnique: jest.Mock };
+    wishlistItem: { findMany: jest.Mock };
     $transaction: jest.Mock;
   };
   let storageAdapter: jest.Mocked<StorageAdapter>;
@@ -32,7 +35,13 @@ describe('ListingsService', () => {
       },
       book: { findUnique: jest.fn() },
       listingImage: { create: jest.fn(), findFirst: jest.fn(), delete: jest.fn() },
-      listingView: { create: jest.fn().mockResolvedValue({}) },
+      listingView: {
+        create: jest.fn().mockResolvedValue({}),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      userPreference: { findUnique: jest.fn().mockResolvedValue(null) },
+      userProfile: { findUnique: jest.fn().mockResolvedValue(null) },
+      wishlistItem: { findMany: jest.fn().mockResolvedValue([]) },
       $transaction: jest.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
     };
 
@@ -103,5 +112,38 @@ describe('ListingsService', () => {
         sort: 'newest' as never,
       }),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('suggests subject, condition checklist, and real market price range from comparable listings', async () => {
+    prisma.listing.findMany.mockResolvedValue([
+      { priceInr: 400 },
+      { priceInr: 550 },
+      { priceInr: 700 },
+    ]);
+
+    const suggestion = await service.suggestMetadata({
+      title: 'Introduction to Algorithms',
+      author: 'Thomas Cormen',
+      condition: BookCondition.VERY_GOOD,
+    });
+
+    expect(suggestion.suggestedSubject).toBe('Computer Science');
+    expect(suggestion.suggestedCourseOrExam).toBe('B.Tech CSE / GATE CS');
+    expect(suggestion.suggestedPriceRangeInr).toEqual({
+      min: 400,
+      median: 550,
+      max: 700,
+      sampleSize: 3,
+    });
+    expect(suggestion.conditionChecklist.length).toBeGreaterThan(0);
+  });
+
+  it('prioritizes personalized recommendations using user interests and backfills safely', async () => {
+    prisma.userPreference.findUnique.mockResolvedValue({ interests: ['Physics'] });
+    prisma.listing.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+    const rows = await service.getRecommendations('user-1', 6);
+    expect(rows).toEqual([]);
+    expect(prisma.listing.findMany).toHaveBeenCalledTimes(2);
   });
 });

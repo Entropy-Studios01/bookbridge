@@ -25,6 +25,7 @@ export default function HomePage() {
   const [heroQuery, setHeroQuery] = useState('');
   const [recentListings, setRecentListings] = useState<Listing[]>([]);
   const [affordableListings, setAffordableListings] = useState<Listing[]>([]);
+  const [recommendedListings, setRecommendedListings] = useState<Listing[]>([]);
   const [loading, setLoading] = useState(true);
   const [apiNotice, setApiNotice] = useState<string | null>(null);
 
@@ -34,13 +35,15 @@ export default function HomePage() {
       setLoading(true);
       setApiNotice(null);
       try {
-        const [recentRes, affordableRes] = await Promise.all([
+        const [recentRes, affordableRes, recRes] = await Promise.all([
           bookbridgeApi.discoverListings({ sort: 'newest', limit: 6 }),
           bookbridgeApi.discoverListings({ listingType: 'SALE', sort: 'price_asc', limit: 3 }),
+          bookbridgeApi.getRecommendedListings(3).catch(() => []),
         ]);
         if (mounted) {
           setRecentListings(recentRes.items);
           setAffordableListings(affordableRes.items);
+          setRecommendedListings(recRes);
         }
       } catch (err) {
         if (mounted) {
@@ -276,6 +279,33 @@ export default function HomePage() {
           </div>
           <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {affordableListings.map((listing) => (
+              <ListingCard key={listing.id} listing={listing} />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {/* Recommended Books */}
+      {recommendedListings.length > 0 ? (
+        <section className="bookbridge-container py-6">
+          <div className="flex items-end justify-between gap-4">
+            <div>
+              <h2 className="font-serif text-2xl font-bold text-ink-900">
+                Recommended For Your Reading
+              </h2>
+              <p className="mt-1 text-sm text-ink-500">
+                Matched to your subjects, campus, and recent activity.
+              </p>
+            </div>
+            <Link
+              href="/browse"
+              className="inline-flex items-center gap-1 text-sm font-semibold text-brand-600 hover:text-brand-700"
+            >
+              Browse more <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+          <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {recommendedListings.map((listing) => (
               <ListingCard key={listing.id} listing={listing} />
             ))}
           </div>

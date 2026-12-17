@@ -27,6 +27,11 @@ export class CreateListingDto {
   @IsUUID()
   bookId?: string;
 
+  @ApiPropertyOptional({ description: 'Optional college/campus ID' })
+  @IsOptional()
+  @IsUUID()
+  collegeId?: string;
+
   @ApiProperty({ enum: ListingType, example: ListingType.SALE })
   @IsEnum(ListingType)
   listingType!: ListingType;
@@ -310,6 +315,11 @@ export class QueryListingsDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsUUID()
+  collegeId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
@@ -472,4 +482,57 @@ export class PaginatedListingsResponseDto {
 
   @ApiProperty()
   limit!: number;
+}
+
+export class SuggestListingMetadataDto {
+  @ApiProperty({ example: 'Introduction to Algorithms (CLRS 4th Ed)' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(255)
+  title!: string;
+
+  @ApiPropertyOptional({ example: 'Thomas H. Cormen' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  author?: string;
+
+  @ApiPropertyOptional({ enum: BookCondition })
+  @IsOptional()
+  @IsEnum(BookCondition)
+  condition?: BookCondition;
+
+  @ApiPropertyOptional({ example: '9780262046305' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  isbn?: string;
+}
+
+export class SuggestedPriceRangeDto {
+  @ApiProperty()
+  min!: number;
+
+  @ApiProperty()
+  median!: number;
+
+  @ApiProperty()
+  max!: number;
+
+  @ApiProperty()
+  sampleSize!: number;
+}
+
+export class MetadataSuggestionResponseDto {
+  @ApiPropertyOptional({ nullable: true })
+  suggestedSubject!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  suggestedCourseOrExam!: string | null;
+
+  @ApiPropertyOptional({ type: SuggestedPriceRangeDto, nullable: true })
+  suggestedPriceRangeInr!: SuggestedPriceRangeDto | null;
+
+  @ApiProperty({ type: [String] })
+  conditionChecklist!: string[];
 }

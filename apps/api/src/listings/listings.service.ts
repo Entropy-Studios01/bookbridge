@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { ListingStatus, ListingType, Prisma, UserRole } from '@prisma/client';
+import { BookCondition, ListingStatus, ListingType, Prisma, UserRole } from '@prisma/client';
 import { normalizeAndValidateIsbn } from '../books/books.service';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator';
 import { STORAGE_ADAPTER, StorageAdapter } from '../common/storage/storage.adapter';
@@ -15,8 +15,10 @@ import {
   ListingImageResponseDto,
   ListingResponseDto,
   ListingSortOrder,
+  MetadataSuggestionResponseDto,
   PaginatedListingsResponseDto,
   QueryListingsDto,
+  SuggestListingMetadataDto,
   UpdateListingDto,
 } from './dto/listings.dto';
 
@@ -96,6 +98,10 @@ export class ListingsService {
 
     if (query.state) {
       where.state = { contains: query.state.trim(), mode: 'insensitive' };
+    }
+
+    if (query.collegeId) {
+      where.collegeId = query.collegeId;
     }
 
     if (query.pickupOnly) {
@@ -187,6 +193,263 @@ export class ListingsService {
     return rows.map((row) => this.toResponseDto(row));
   }
 
+  async findRecentlyViewed(userId: string): Promise<ListingResponseDto[]> {
+    const views = await this.prisma.listingView.findMany({
+      where: {
+        viewerUserId: userId,
+        listing: {
+          deletedAt: null,
+          status: ListingStatus.AVAILABLE,
+        },
+      },
+      include: {
+        listing: {
+          include: LISTING_INCLUDE,
+        },
+      },
+      orderBy: { viewedAt: 'desc' },
+      take: 40,
+    });
+
+    const seen = new Set<string>();
+    const results: ListingResponseDto[] = [];
+    for (const view of views) {
+      if (!seen.has(view.listingId)) {
+        seen.add(view.listingId);
+        results.push(this.toResponseDto(view.listing));
+      }
+      if (results.length >= 12) break;
+    }
+    return results;
+  }
+
+  async getRecommendations(viewerUserId?: string, rawLimit = 6): Promise<ListingResponseDto[]> {
+    const limit = Math.min(Math.max(Number(rawLimit) || 6, 1), 24);
+    const preferredSubjects = new Set<string>();
+    let preferredCollegeId: string | null = null;
+
+    if (viewerUserId) {
+      const [preference, profile, wishlistItems, recentViews] = await Promise.all([
+        this.prisma.userPreference.findUnique({
+          where: { userId: viewerUserId },
+          select: { interests: true },
+        }),
+        this.prisma.userProfile.findUnique({
+          where: { userId: viewerUserId },
+          select: { collegeId: true },
+        }),
+        this.prisma.wishlistItem.findMany({
+          where: { wishlist: { userId: viewerUserId } },
+          select: { listing: { select: { subject: true } } },
+          take: 10,
+        }),
+        this.prisma.listingView.findMany({
+          where: { viewerUserId },
+          select: { listing: { select: { subject: true } } },
+          orderBy: { viewedAt: 'desc' },
+          take: 10,
+        }),
+      ]);
+
+      preferredCollegeId = profile?.collegeId ?? null;
+      for (const topic of preference?.interests ?? []) {
+        if (topic.trim()) preferredSubjects.add(topic.trim());
+      }
+      for (const item of wishlistItems) {
+        if (item.listing.subject.trim()) preferredSubjects.add(item.listing.subject.trim());
+      }
+      for (const view of recentViews) {
+        if (view.listing.subject.trim()) preferredSubjects.add(view.listing.subject.trim());
+      }
+    }
+
+    const baseWhere: Prisma.ListingWhereInput = {
+      deletedAt: null,
+      status: ListingStatus.AVAILABLE,
+      ...(viewerUserId ? { ownerId: { not: viewerUserId } } : {}),
+    };
+
+    const orFilters: Prisma.ListingWhereInput[] = [];
+    if (preferredCollegeId) {
+      orFilters.push({ collegeId: preferredCollegeId });
+    }
+    for (const subject of preferredSubjects) {
+      orFilters.push({ subject: { contains: subject, mode: 'insensitive' } });
+    }
+
+    let prioritized: ListingWithRelations[] = [];
+    if (orFilters.length > 0) {
+      prioritized = await this.prisma.listing.findMany({
+        where: { ...baseWhere, OR: orFilters },
+        include: LISTING_INCLUDE,
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+      });
+    }
+
+    if (prioritized.length < limit) {
+      const excludeIds = prioritized.map((row) => row.id);
+      const fallback = await this.prisma.listing.findMany({
+        where: {
+          ...baseWhere,
+          ...(excludeIds.length > 0 ? { id: { notIn: excludeIds } } : {}),
+        },
+        include: LISTING_INCLUDE,
+        orderBy: { createdAt: 'desc' },
+        take: limit - prioritized.length,
+      });
+      prioritized = [...prioritized, ...fallback];
+    }
+
+    return prioritized.map((row) => this.toResponseDto(row));
+  }
+
+  async suggestMetadata(dto: SuggestListingMetadataDto): Promise<MetadataSuggestionResponseDto> {
+    const combined = `${dto.title} ${dto.author ?? ''}`.toLowerCase();
+
+    const subjectRules: Array<{
+      keywords: string[];
+      subject: string;
+      courseOrExam: string | null;
+    }> = [
+      {
+        keywords: [
+          'algorithm',
+          'cormen',
+          'data structure',
+          'operating system',
+          'compiler',
+          'java',
+          'python',
+          'database',
+          'computer',
+        ],
+        subject: 'Computer Science',
+        courseOrExam: 'B.Tech CSE / GATE CS',
+      },
+      {
+        keywords: ['physics', 'hc verma', 'irodov', 'mechanics', 'electrodynamics', 'quantum'],
+        subject: 'Physics',
+        courseOrExam: 'JEE / Class 11-12',
+      },
+      {
+        keywords: ['organic chemistry', 'inorganic', 'physical chemistry', 'morrison'],
+        subject: 'Chemistry',
+        courseOrExam: 'JEE / NEET',
+      },
+      {
+        keywords: ['upsc', 'lakshmikanth', 'polity', 'spectrum', 'ncert', 'ssc', 'civil services'],
+        subject: 'Competitive Exams',
+        courseOrExam: 'UPSC / State PSC',
+      },
+      {
+        keywords: ['anatomy', 'physiology', 'pharmacology', 'pathology', 'mbbs', 'neet', 'guyton'],
+        subject: 'Medical & Life Sciences',
+        courseOrExam: 'MBBS / NEET',
+      },
+      {
+        keywords: ['accounting', 'economics', 'commerce', 'finance', 'management', 'kotler'],
+        subject: 'Commerce & Management',
+        courseOrExam: 'B.Com / CA / MBA',
+      },
+    ];
+
+    const matchedRule = subjectRules.find((rule) =>
+      rule.keywords.some((kw) => combined.includes(kw)),
+    );
+
+    const cleanedIsbn = dto.isbn?.replace(/[-\s]/g, '').toUpperCase();
+    const titleWords = dto.title
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w.length >= 4)
+      .slice(0, 3);
+
+    const comparableFilters: Prisma.ListingWhereInput[] = [];
+    if (cleanedIsbn && cleanedIsbn.length >= 10) {
+      comparableFilters.push({ isbn: cleanedIsbn });
+    }
+    if (titleWords.length > 0) {
+      comparableFilters.push({
+        AND: titleWords.map((word) => ({
+          title: { contains: word, mode: 'insensitive' },
+        })),
+      });
+    }
+    if (matchedRule) {
+      comparableFilters.push({
+        subject: { contains: matchedRule.subject, mode: 'insensitive' },
+      });
+    }
+
+    let suggestedPriceRangeInr: MetadataSuggestionResponseDto['suggestedPriceRangeInr'] = null;
+    if (comparableFilters.length > 0) {
+      const comparables = await this.prisma.listing.findMany({
+        where: {
+          deletedAt: null,
+          listingType: ListingType.SALE,
+          priceInr: { not: null },
+          ...(dto.condition ? { condition: dto.condition } : {}),
+          OR: comparableFilters,
+        },
+        select: { priceInr: true },
+        orderBy: { createdAt: 'desc' },
+        take: 25,
+      });
+
+      const prices = comparables
+        .map((row) => row.priceInr)
+        .filter((price): price is number => typeof price === 'number' && price > 0)
+        .sort((a, b) => a - b);
+
+      if (prices.length > 0) {
+        const mid = Math.floor(prices.length / 2);
+        const median =
+          prices.length % 2 === 0 ? Math.round((prices[mid - 1] + prices[mid]) / 2) : prices[mid];
+        suggestedPriceRangeInr = {
+          min: prices[0],
+          median,
+          max: prices[prices.length - 1],
+          sampleSize: prices.length,
+        };
+      }
+    }
+
+    const checklistMap: Record<BookCondition, string[]> = {
+      [BookCondition.LIKE_NEW]: [
+        'Cover and spine have zero creases or tears',
+        'No pen/highlighter markings inside pages',
+        'All pages intact and clean',
+      ],
+      [BookCondition.VERY_GOOD]: [
+        'Minor shelf wear on edges only',
+        'Minimal light pencil notes (if any)',
+        'Binding tight with no loose pages',
+      ],
+      [BookCondition.GOOD]: [
+        'Visible reading wear or mild highlighting',
+        'All text and diagrams fully legible',
+        'No missing pages or water damage',
+      ],
+      [BookCondition.ACCEPTABLE]: [
+        'Significant highlighting, notes, or cover wear disclosed honestly',
+        'All pages still readable and attached',
+        'Upload clear photos of worn sections',
+      ],
+    };
+
+    const conditionChecklist =
+      checklistMap[dto.condition ?? BookCondition.VERY_GOOD] ??
+      checklistMap[BookCondition.VERY_GOOD];
+
+    return {
+      suggestedSubject: matchedRule?.subject ?? null,
+      suggestedCourseOrExam: matchedRule?.courseOrExam ?? null,
+      suggestedPriceRangeInr,
+      conditionChecklist,
+    };
+  }
+
   async create(userId: string, dto: CreateListingDto): Promise<ListingResponseDto> {
     const normalizedIsbn = normalizeAndValidateIsbn(dto.isbn);
     const { priceInr, negotiable } = this.validatePricingForType(
@@ -209,6 +472,7 @@ export class ListingsService {
       data: {
         ownerId: userId,
         bookId: dto.bookId ?? null,
+        collegeId: dto.collegeId ?? null,
         listingType: dto.listingType,
         title: dto.title.trim(),
         author: dto.author.trim(),

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   BookCopy,
+  GraduationCap,
   Heart,
   HeartHandshake,
   LayoutDashboard,
@@ -25,6 +26,7 @@ const NAV_ITEMS = [
   { href: '/dashboard/exchanges', label: 'Exchanges', icon: Repeat },
   { href: '/dashboard/wishlist', label: 'Wishlist', icon: Heart },
   { href: '/dashboard/messages', label: 'Messages', icon: MessageSquare },
+  { href: '/dashboard/verification', label: 'Student ID', icon: GraduationCap },
   { href: '/dashboard/profile', label: 'Profile', icon: Settings },
 ];
 

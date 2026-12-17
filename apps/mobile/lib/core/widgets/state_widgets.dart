@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../config/app_config.dart';
 import '../network/api_client.dart';
 import '../theme/app_theme.dart';
 
@@ -49,84 +50,109 @@ class ListingSummaryCard extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(14),
-          child: Column(
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: badgeColor,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      isDonation
-                          ? 'Free Donation'
-                          : isExchange
-                              ? 'Exchange'
-                              : 'For Sale',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: badgeTextColor,
-                      ),
+              if (listing.imageUrls.isNotEmpty) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.network(
+                    AppConfig.resolveMediaUrl(listing.imageUrls.first) ?? '',
+                    width: 68,
+                    height: 92,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Container(
+                      width: 68,
+                      height: 92,
+                      color: BookBridgeColors.forestTealLight,
+                      child: const Icon(Icons.menu_book_outlined, color: BookBridgeColors.forestTeal),
                     ),
                   ),
-                  const Spacer(),
-                  Text(
-                    formatConditionLabel(listing.condition),
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: BookBridgeColors.inkMuted,
-                      fontWeight: FontWeight.w500,
+                ),
+                const SizedBox(width: 12),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: badgeColor,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            isDonation
+                                ? 'Free Donation'
+                                : isExchange
+                                    ? 'Exchange'
+                                    : 'For Sale',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: badgeTextColor,
+                            ),
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          formatConditionLabel(listing.condition),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: BookBridgeColors.inkMuted,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                listing.title,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: BookBridgeColors.inkPrimary,
-                    ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 2),
-              Text(
-                'by ${listing.author} · ${listing.subject}',
-                style: const TextStyle(fontSize: 12, color: BookBridgeColors.inkMuted),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Text(
-                    listing.listingType == 'SALE'
-                        ? '₹${listing.priceInr ?? 0}'
-                        : isDonation
-                            ? 'Free'
-                            : 'Swap',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: isDonation ? const Color(0xFF047857) : BookBridgeColors.inkPrimary,
-                    ),
-                  ),
-                  const Spacer(),
-                  const Icon(Icons.location_on_outlined, size: 14, color: BookBridgeColors.inkMuted),
-                  const SizedBox(width: 3),
-                  Flexible(
-                    child: Text(
-                      '${listing.city}, ${listing.state}',
-                      style: const TextStyle(fontSize: 12, color: BookBridgeColors.inkMuted),
+                    const SizedBox(height: 10),
+                    Text(
+                      listing.title,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: BookBridgeColors.inkPrimary,
+                          ),
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 2),
+                    Text(
+                      'by ${listing.author} · ${listing.subject}',
+                      style: const TextStyle(fontSize: 12, color: BookBridgeColors.inkMuted),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Text(
+                          listing.listingType == 'SALE'
+                              ? '₹${listing.priceInr ?? 0}'
+                              : isDonation
+                                  ? 'Free'
+                                  : 'Swap',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: isDonation ? const Color(0xFF047857) : BookBridgeColors.inkPrimary,
+                          ),
+                        ),
+                        const Spacer(),
+                        const Icon(Icons.location_on_outlined, size: 14, color: BookBridgeColors.inkMuted),
+                        const SizedBox(width: 3),
+                        Flexible(
+                          child: Text(
+                            '${listing.city}, ${listing.state}',
+                            style: const TextStyle(fontSize: 12, color: BookBridgeColors.inkMuted),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

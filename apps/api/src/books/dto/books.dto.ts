@@ -1,9 +1,10 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Matches,
   Max,
   MaxLength,
@@ -67,7 +68,14 @@ export class CreateBookDto {
   @Min(1800)
   @Max(2100)
   publicationYear?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  categoryId?: string;
 }
+
+export class UpdateBookDto extends PartialType(CreateBookDto) {}
 
 export class QueryBooksDto {
   @ApiPropertyOptional({ description: 'Search by title, author, publisher, ISBN, or subject' })
@@ -160,4 +168,36 @@ export class PaginatedBooksResponseDto {
 
   @ApiProperty()
   limit!: number;
+}
+
+export class IsbnLookupResponseDto {
+  @ApiProperty()
+  isbn!: string;
+
+  @ApiProperty({ enum: ['LOCAL_CATALOG', 'OPEN_LIBRARY', 'NOT_FOUND'] })
+  source!: 'LOCAL_CATALOG' | 'OPEN_LIBRARY' | 'NOT_FOUND';
+
+  @ApiPropertyOptional({ nullable: true })
+  title!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  author!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  publisher!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  edition!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  language!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  subject!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  publicationYear!: number | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  bookId!: string | null;
 }

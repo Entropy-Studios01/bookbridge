@@ -2,50 +2,50 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Bell, BookCopy, Heart, MessageSquare, Package } from 'lucide-react';
+import { Bell, BookCopy, Eye, Heart, MessageSquare, Package } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
+import { ListingCard } from '@/components/listing-card';
 import { EmptyState, ErrorBanner, LoadingSpinner } from '@/components/state-banners';
 import { bookbridgeApi } from '@/lib/api-client';
-import type { NotificationItem } from '@/lib/types';
+import type { Listing, NotificationItem, UserDashboardSummary } from '@/lib/types';
 
 export default function DashboardOverviewPage() {
   const { user } = useAuth();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [counts, setCounts] = useState({ listings: 0, requests: 0, wishlist: 0, chats: 0 });
+  const [recentlyViewed, setRecentlyViewed] = useState<Listing[]>([]);
+  const [summary, setSummary] = useState<UserDashboardSummary>({
+    myActiveListings: 0,
+    totalListingViews: 0,
+    incomingOrdersPending: 0,
+    outgoingOrdersActive: 0,
+    unreadNotifications: 0,
+    wishlistCount: 0,
+    activeConversations: 0,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) return;
     let mounted = true;
-    async function load() {
-      setLoading(true);
-      setError(null);
-      try {
-        const [listings, requests, wishlist, chats, notifs] = await Promise.all([
-          bookbridgeApi.getMyListings(),
-          bookbridgeApi.getMyRequests(),
-          bookbridgeApi.getWishlist(),
-          bookbridgeApi.getConversations(),
-          bookbridgeApi.getNotifications(),
-        ]);
-        if (mounted) {
-          setCounts({
-            listings: listings.length,
-            requests: requests.length,
-            wishlist: wishlist.length,
-            chats: chats.length,
-          });
-          setNotifications(notifs);
-        }
-      } catch (err) {
+    Promise.all([
+      bookbridgeApi.getMyDashboard(),
+      bookbridgeApi.getRecentlyViewed(),
+      bookbridgeApi.getNotifications(),
+    ])
+      .then(([dash, recent, notifs]) => {
+        if (!mounted) return;
+        setSummary(dash);
+        setRecentlyViewed(recent);
+        setNotifications(notifs);
+      })
+      .catch((err) => {
         if (mounted) setError(err instanceof Error ? err.message : 'Unable to load summary');
-      } finally {
+      })
+      .finally(() => {
         if (mounted) setLoading(false);
-      }
-    }
-    void load();
+      });
     return () => {
       mounted = false;
     };
@@ -61,35 +61,53 @@ export default function DashboardOverviewPage() {
   return (
     <DashboardShell
       title={`Welcome, ${user?.name ?? 'Reader'}`}
-      subtitle="Overview of your listings, requests, chats, and notifications."
+      subtitle="Buyer, seller, donor, and campus activity summary."
     >
       {error ? <ErrorBanner message={error} /> : null}
       {loading ? (
         <LoadingSpinner />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
             <Link href="/dashboard/listings" className="bookbridge-card p-4 hover:border-brand-600/40">
               <BookCopy className="h-5 w-5 text-brand-600" />
-              <div className="mt-2 text-2xl font-bold text-ink-900">{counts.listings}</div>
-              <div className="text-xs text-ink-500">My Listings</div>
+              <div className="mt-2 text-2xl font-bold text-ink-900">{summary.myActiveListings}</div>
+              <div className="text-xs text-ink-500">Active Listings</div>
             </Link>
+            <div className="bookbridge-card p-4">
+              <Eye className="h-5 w-5 text-brand-600" />
+              <div className="mt-2 text-2xl font-bold text-ink-900">{summary.totalListingViews}</div>
+              <div className="text-xs text-ink-500">Listing Views</div>
+            </div>
             <Link href="/dashboard/orders" className="bookbridge-card p-4 hover:border-brand-600/40">
               <Package className="h-5 w-5 text-brand-600" />
-              <div className="mt-2 text-2xl font-bold text-ink-900">{counts.requests}</div>
-              <div className="text-xs text-ink-500">Requests &amp; Orders</div>
+              <div className="mt-2 text-2xl font-bold text-ink-900">
+                {summary.incomingOrdersPending + summary.outgoingOrdersActive}
+              </div>
+              <div className="text-xs text-ink-500">Active Orders</div>
             </Link>
             <Link href="/dashboard/wishlist" className="bookbridge-card p-4 hover:border-brand-600/40">
               <Heart className="h-5 w-5 text-amberwarm-600" />
-              <div className="mt-2 text-2xl font-bold text-ink-900">{counts.wishlist}</div>
+              <div className="mt-2 text-2xl font-bold text-ink-900">{summary.wishlistCount}</div>
               <div className="text-xs text-ink-500">Wishlist</div>
             </Link>
             <Link href="/dashboard/messages" className="bookbridge-card p-4 hover:border-brand-600/40">
               <MessageSquare className="h-5 w-5 text-brand-600" />
-              <div className="mt-2 text-2xl font-bold text-ink-900">{counts.chats}</div>
+              <div className="mt-2 text-2xl font-bold text-ink-900">{summary.activeConversations}</div>
               <div className="text-xs text-ink-500">Conversations</div>
             </Link>
           </div>
+
+          {recentlyViewed.length > 0 ? (
+            <section className="space-y-3">
+              <h2 className="font-serif text-xl font-semibold text-ink-900">Recently Viewed Books</h2>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {recentlyViewed.slice(0, 3).map((item) => (
+                  <ListingCard key={item.id} listing={item} />
+                ))}
+              </div>
+            </section>
+          ) : null}
 
           <section className="space-y-3">
             <div className="flex items-center gap-2">

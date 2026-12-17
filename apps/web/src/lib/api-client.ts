@@ -1,16 +1,23 @@
 import type {
   AuthResponse,
   Book,
+  CollegeItem,
   ExchangeProposalItem,
   HealthReadiness,
+  IsbnLookupResult,
   Listing,
   ListingImage,
+  MetadataSuggestionResult,
   OrderRequestItem,
   PaginatedResponse,
+  PaymentTransactionItem,
+  PlatformAnalytics,
   PrivateUserProfile,
   PublicUserProfile,
   ReportStatus,
   ReportTargetType,
+  StudentVerificationItem,
+  UserDashboardSummary,
   UserReviewsSummary,
   WishlistItem,
   ConversationItem,
@@ -28,13 +35,18 @@ const ACCESS_TOKEN_KEY = 'bb_access_token';
 const REFRESH_TOKEN_KEY = 'bb_refresh_token';
 
 export class ApiClientError extends Error {
+  public readonly statusCode: number;
+  public readonly isNetworkError: boolean;
+
   constructor(
     message: string,
-    public readonly statusCode: number,
-    public readonly isNetworkError = false,
+    statusCode: number,
+    isNetworkError = false,
   ) {
     super(message);
     this.name = 'ApiClientError';
+    this.statusCode = statusCode;
+    this.isNetworkError = isNetworkError;
   }
 }
 
@@ -374,6 +386,85 @@ export const bookbridgeApi = {
 
   adminModerateReport: (id: string, body: { status: ReportStatus; notes?: string }) =>
     request(`/admin/reports/${id}`, {
+      method: 'PATCH',
+      auth: true,
+      body: JSON.stringify(body),
+    }),
+
+  getMyDashboard: () => request<UserDashboardSummary>('/me/dashboard', { auth: true }),
+
+  getRecentlyViewed: () => request<Listing[]>('/me/recently-viewed', { auth: true }),
+
+  getColleges: (q?: string) =>
+    request<PaginatedResponse<CollegeItem>>(
+      `/colleges${q ? `?q=${encodeURIComponent(q)}` : ''}`,
+    ),
+
+  getMyStudentVerifications: () =>
+    request<StudentVerificationItem[]>('/me/student-verification', { auth: true }),
+
+  submitStudentVerification: (formData: FormData) =>
+    request<StudentVerificationItem>('/me/student-verification', {
+      method: 'POST',
+      auth: true,
+      body: formData,
+    }),
+
+  markConversationRead: (conversationId: string) =>
+    request<{ readAt: string }>(`/conversations/${conversationId}/read`, {
+      method: 'PATCH',
+      auth: true,
+    }),
+
+  initiateOrderPayment: (orderId: string, idempotencyKey: string) =>
+    request<PaymentTransactionItem>(`/payments/orders/${orderId}/initiate`, {
+      method: 'POST',
+      auth: true,
+      headers: { 'idempotency-key': idempotencyKey },
+      body: JSON.stringify({ idempotencyKey }),
+    }),
+
+  verifyOrderPayment: (body: {
+    providerOrderId: string;
+    providerPaymentId: string;
+    providerSignature: string;
+  }) =>
+    request<PaymentTransactionItem>('/payments/verify', {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify(body),
+    }),
+
+  getMyPayments: () => request<PaymentTransactionItem[]>('/me/payments', { auth: true }),
+
+  lookupBookByIsbn: (isbn: string) =>
+    request<IsbnLookupResult>(`/books/isbn/${encodeURIComponent(isbn)}`),
+
+  suggestListingMetadata: (body: {
+    title: string;
+    author?: string;
+    condition?: string;
+    isbn?: string;
+  }) =>
+    request<MetadataSuggestionResult>('/listings/suggest-metadata', {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify(body),
+    }),
+
+  getRecommendedListings: (limit = 6) =>
+    request<Listing[]>(`/listings/recommendations?limit=${limit}`, { auth: true }),
+
+  adminAnalytics: () => request<PlatformAnalytics>('/admin/analytics', { auth: true }),
+
+  adminPendingVerifications: () =>
+    request<StudentVerificationItem[]>('/admin/student-verifications', { auth: true }),
+
+  adminReviewVerification: (
+    id: string,
+    body: { status: 'APPROVED' | 'REJECTED'; reviewNote?: string },
+  ) =>
+    request<StudentVerificationItem>(`/admin/student-verifications/${id}`, {
       method: 'PATCH',
       auth: true,
       body: JSON.stringify(body),

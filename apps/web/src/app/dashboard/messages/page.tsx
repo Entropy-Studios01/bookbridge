@@ -1,12 +1,13 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Send } from 'lucide-react';
+import { Send, Wifi, WifiOff } from 'lucide-react';
+import { io, type Socket } from 'socket.io-client';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
 import { EmptyState, ErrorBanner, LoadingSpinner } from '@/components/state-banners';
-import { bookbridgeApi } from '@/lib/api-client';
+import { API_ORIGIN, bookbridgeApi, getStoredTokens } from '@/lib/api-client';
 import type { ConversationItem, MessageItem } from '@/lib/types';
 
 function MessagesContent() {
@@ -20,7 +21,15 @@ function MessagesContent() {
   const [text, setText] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [socketConnected, setSocketConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const socketRef = useRef<Socket | null>(null);
+  const selectedIdRef = useRef<string | null>(selectedId);
+
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
 
   useEffect(() => {
     if (!user) return;
@@ -30,7 +39,7 @@ function MessagesContent() {
       .then((rows) => {
         if (!active) return;
         setConversations(rows);
-        if (!selectedId && rows[0]) {
+        if (!selectedIdRef.current && rows[0]) {
           setSelectedId(rows[0].id);
         }
       })
@@ -43,7 +52,47 @@ function MessagesContent() {
     return () => {
       active = false;
     };
-  }, [selectedId, user]);
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    const { accessToken } = getStoredTokens();
+    if (!accessToken) return;
+
+    const socket = io(`${API_ORIGIN}/chat`, {
+      auth: { token: accessToken },
+      transports: ['websocket', 'polling'],
+      reconnectionAttempts: 3,
+    });
+    socketRef.current = socket;
+
+    socket.on('connect', () => {
+      setSocketConnected(true);
+      if (selectedIdRef.current) {
+        socket.emit('conversation:join', { conversationId: selectedIdRef.current });
+      }
+    });
+
+    socket.on('disconnect', () => {
+      setSocketConnected(false);
+    });
+
+    socket.on('message:new', (incoming: MessageItem) => {
+      if (incoming.conversationId !== selectedIdRef.current) return;
+      setMessages((prev) =>
+        prev.some((existing) => existing.id === incoming.id) ? prev : [...prev, incoming],
+      );
+      if (incoming.senderId !== user.id) {
+        socket.emit('conversation:read', { conversationId: incoming.conversationId });
+      }
+    });
+
+    return () => {
+      socket.disconnect();
+      socketRef.current = null;
+      setSocketConnected(false);
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!selectedId) return;
@@ -51,7 +100,15 @@ function MessagesContent() {
     bookbridgeApi
       .getMessages(selectedId)
       .then((rows) => {
-        if (active) setMessages(rows);
+        if (active) {
+          setMessages(rows);
+          if (socketRef.current?.connected) {
+            socketRef.current.emit('conversation:join', { conversationId: selectedId });
+            socketRef.current.emit('conversation:read', { conversationId: selectedId });
+          } else {
+            void bookbridgeApi.markConversationRead(selectedId).catch(() => undefined);
+          }
+        }
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Unable to load messages');
@@ -64,14 +121,52 @@ function MessagesContent() {
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedId || !text.trim()) return;
+    const trimmed = text.trim();
     setSending(true);
     setError(null);
+
     try {
-      const created = await bookbridgeApi.sendMessage(selectedId, text.trim());
-      setMessages((prev) => [...prev, created]);
+      const socket = socketRef.current;
+      if (socket?.connected) {
+        const ackMessage = await new Promise<MessageItem>((resolve, reject) => {
+          socket.timeout(4000).emit(
+            'message:send',
+            { conversationId: selectedId, messageText: trimmed },
+            (err: Error | null, response?: MessageItem) => {
+              if (err || !response) {
+                reject(err ?? new Error('WebSocket acknowledgement timed out'));
+                return;
+              }
+              resolve(response);
+            },
+          );
+        });
+        setMessages((prev) =>
+          prev.some((existing) => existing.id === ackMessage.id) ? prev : [...prev, ackMessage],
+        );
+      } else {
+        const created = await bookbridgeApi.sendMessage(selectedId, trimmed);
+        setMessages((prev) =>
+          prev.some((existing) => existing.id === created.id) ? prev : [...prev, created],
+        );
+      }
       setText('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to send message');
+      try {
+        const created = await bookbridgeApi.sendMessage(selectedId, trimmed);
+        setMessages((prev) =>
+          prev.some((existing) => existing.id === created.id) ? prev : [...prev, created],
+        );
+        setText('');
+      } catch (restErr) {
+        setError(
+          restErr instanceof Error
+            ? restErr.message
+            : err instanceof Error
+              ? err.message
+              : 'Failed to send message',
+        );
+      }
     } finally {
       setSending(false);
     }
@@ -81,6 +176,19 @@ function MessagesContent() {
 
   return (
     <div className="space-y-4">
+      <div className="flex items-center justify-end gap-1.5 text-xs text-ink-500">
+        {socketConnected ? (
+          <>
+            <Wifi className="h-3.5 w-3.5 text-emerald-700" />
+            <span className="text-emerald-700">Live real-time chat connected</span>
+          </>
+        ) : (
+          <>
+            <WifiOff className="h-3.5 w-3.5 text-ink-500" />
+            <span>REST sync mode</span>
+          </>
+        )}
+      </div>
       {error ? <ErrorBanner message={error} /> : null}
       {conversations.length === 0 ? (
         <EmptyState

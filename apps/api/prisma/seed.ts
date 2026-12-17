@@ -41,6 +41,49 @@ const DEFAULT_CATEGORIES = [
   },
 ];
 
+const DEFAULT_COLLEGES = [
+  {
+    name: 'Savitribai Phule Pune University',
+    shortName: 'SPPU',
+    city: 'Pune',
+    state: 'Maharashtra',
+    domain: 'unipune.ac.in',
+    verified: true,
+  },
+  {
+    name: 'Indian Institute of Technology Bombay',
+    shortName: 'IIT Bombay',
+    city: 'Mumbai',
+    state: 'Maharashtra',
+    domain: 'iitb.ac.in',
+    verified: true,
+  },
+  {
+    name: 'University of Delhi',
+    shortName: 'DU',
+    city: 'New Delhi',
+    state: 'Delhi',
+    domain: 'du.ac.in',
+    verified: true,
+  },
+  {
+    name: 'Anna University',
+    shortName: 'AU',
+    city: 'Chennai',
+    state: 'Tamil Nadu',
+    domain: 'annauniv.edu',
+    verified: true,
+  },
+  {
+    name: 'Bengaluru City University',
+    shortName: 'BCU',
+    city: 'Bengaluru',
+    state: 'Karnataka',
+    domain: 'bcu.ac.in',
+    verified: true,
+  },
+];
+
 async function main() {
   for (const cat of DEFAULT_CATEGORIES) {
     await prisma.bookCategory.upsert({
@@ -53,7 +96,24 @@ async function main() {
       create: cat,
     });
   }
-  console.log(`Seeded ${DEFAULT_CATEGORIES.length} book categories.`);
+
+  for (const college of DEFAULT_COLLEGES) {
+    await prisma.college.upsert({
+      where: { name: college.name },
+      update: {
+        shortName: college.shortName,
+        city: college.city,
+        state: college.state,
+        domain: college.domain,
+        verified: college.verified,
+      },
+      create: college,
+    });
+  }
+
+  console.log(
+    `Seeded ${DEFAULT_CATEGORIES.length} book categories and ${DEFAULT_COLLEGES.length} colleges.`,
+  );
 }
 
 main()

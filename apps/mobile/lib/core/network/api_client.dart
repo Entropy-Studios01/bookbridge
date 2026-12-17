@@ -98,17 +98,18 @@ class UserSummaryModel {
     required this.id,
     required this.name,
     required this.email,
-    required this.role,
+    required this.roles,
     this.city,
     this.state,
   });
 
   factory UserSummaryModel.fromJson(Map<String, dynamic> json) {
+    final rawRoles = (json['roles'] as List<dynamic>?) ?? const ['BUYER'];
     return UserSummaryModel(
       id: json['id']?.toString() ?? '',
       name: json['name']?.toString() ?? '',
       email: json['email']?.toString() ?? '',
-      role: json['role']?.toString() ?? 'USER',
+      roles: rawRoles.map((r) => r.toString()).toList(),
       city: json['city']?.toString(),
       state: json['state']?.toString(),
     );
@@ -117,7 +118,7 @@ class UserSummaryModel {
   final String id;
   final String name;
   final String email;
-  final String role;
+  final List<String> roles;
   final String? city;
   final String? state;
 }
@@ -144,6 +145,7 @@ class BookBridgeApiClient {
     String? q,
     String? listingType,
     String? condition,
+    String? collegeId,
     String sort = 'newest',
     int limit = 20,
   }) async {
@@ -151,6 +153,7 @@ class BookBridgeApiClient {
     if (q != null && q.trim().isNotEmpty) params['q'] = q.trim();
     if (listingType != null && listingType != 'ALL') params['listingType'] = listingType;
     if (condition != null && condition.isNotEmpty) params['condition'] = condition;
+    if (collegeId != null && collegeId.isNotEmpty) params['collegeId'] = collegeId;
 
     final uri = Uri.parse('${AppConfig.apiBaseUrl}/listings').replace(queryParameters: params);
     final data = await _sendJson('GET', uri);
@@ -158,9 +161,9 @@ class BookBridgeApiClient {
     return items.map((e) => ListingModel.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  Future<ListingModel> getListing(String id) async {
+  Future<ListingModel> getListing(String id, {String? accessToken}) async {
     final uri = Uri.parse('${AppConfig.apiBaseUrl}/listings/$id');
-    final data = await _sendJson('GET', uri);
+    final data = await _sendJson('GET', uri, token: accessToken);
     return ListingModel.fromJson(data);
   }
 
@@ -233,6 +236,207 @@ class BookBridgeApiClient {
     return jsonDecode(res.body) as List<dynamic>;
   }
 
+  Future<List<dynamic>> getColleges({String? q}) async {
+    final uri = Uri.parse('${AppConfig.apiBaseUrl}/colleges')
+        .replace(queryParameters: q != null && q.isNotEmpty ? {'q': q} : null);
+    final data = await _sendJson('GET', uri);
+    return (data['items'] as List<dynamic>?) ?? [];
+  }
+
+  Future<Map<String, dynamic>> getMyDashboard(String accessToken) {
+    return _sendJson(
+      'GET',
+      Uri.parse('${AppConfig.apiBaseUrl}/me/dashboard'),
+      token: accessToken,
+    );
+  }
+
+  Future<List<ListingModel>> getRecentlyViewed(String accessToken) async {
+    final uri = Uri.parse('${AppConfig.apiBaseUrl}/me/recently-viewed');
+    final res = await http
+        .get(uri, headers: {'Authorization': 'Bearer $accessToken'})
+        .timeout(const Duration(seconds: 8));
+    if (res.statusCode >= 400) {
+      throw _parseError(res);
+    }
+    final rows = jsonDecode(res.body) as List<dynamic>;
+    return rows.map((e) => ListingModel.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<List<dynamic>> getMyRequests(String accessToken) async {
+    final uri = Uri.parse('${AppConfig.apiBaseUrl}/me/requests');
+    final res = await http
+        .get(uri, headers: {'Authorization': 'Bearer $accessToken'})
+        .timeout(const Duration(seconds: 8));
+    if (res.statusCode >= 400) {
+      throw _parseError(res);
+    }
+    return jsonDecode(res.body) as List<dynamic>;
+  }
+
+  Future<Map<String, dynamic>> startOrGetConversation(
+    String accessToken,
+    String listingId,
+  ) {
+    return _sendJson(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/conversations'),
+      token: accessToken,
+      body: {'listingId': listingId},
+    );
+  }
+
+  Future<List<dynamic>> getConversationMessages(
+    String accessToken,
+    String conversationId,
+  ) async {
+    final uri = Uri.parse('${AppConfig.apiBaseUrl}/conversations/$conversationId/messages');
+    final res = await http
+        .get(uri, headers: {'Authorization': 'Bearer $accessToken'})
+        .timeout(const Duration(seconds: 8));
+    if (res.statusCode >= 400) {
+      throw _parseError(res);
+    }
+    return jsonDecode(res.body) as List<dynamic>;
+  }
+
+  Future<Map<String, dynamic>> sendChatMessage(
+    String accessToken,
+    String conversationId,
+    String messageText,
+  ) {
+    return _sendJson(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/conversations/$conversationId/messages'),
+      token: accessToken,
+      body: {'messageText': messageText},
+    );
+  }
+
+  Future<void> markConversationRead(String accessToken, String conversationId) async {
+    await _sendJson(
+      'PATCH',
+      Uri.parse('${AppConfig.apiBaseUrl}/conversations/$conversationId/read'),
+      token: accessToken,
+    );
+  }
+
+  Future<Map<String, dynamic>> refreshTokens(String refreshToken) {
+    return _sendJson(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/auth/refresh'),
+      body: {'refreshToken': refreshToken},
+    );
+  }
+
+  Future<Map<String, dynamic>> updateOrderStatus(
+    String accessToken,
+    String orderId,
+    String status, {
+    String? reason,
+  }) {
+    return _sendJson(
+      'PATCH',
+      Uri.parse('${AppConfig.apiBaseUrl}/requests/$orderId/status'),
+      token: accessToken,
+      body: {
+        'status': status,
+        if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+      },
+    );
+  }
+
+  Future<List<dynamic>> getNotifications(String accessToken) async {
+    final uri = Uri.parse('${AppConfig.apiBaseUrl}/me/notifications');
+    final res = await http
+        .get(uri, headers: {'Authorization': 'Bearer $accessToken'})
+        .timeout(const Duration(seconds: 8));
+    if (res.statusCode >= 400) {
+      throw _parseError(res);
+    }
+    return jsonDecode(res.body) as List<dynamic>;
+  }
+
+  Future<void> markNotificationRead(String accessToken, String notificationId) async {
+    await _sendJson(
+      'PATCH',
+      Uri.parse('${AppConfig.apiBaseUrl}/me/notifications/$notificationId/read'),
+      token: accessToken,
+    );
+  }
+
+  Future<List<dynamic>> getMyStudentVerifications(String accessToken) async {
+    final uri = Uri.parse('${AppConfig.apiBaseUrl}/me/student-verification');
+    final res = await http
+        .get(uri, headers: {'Authorization': 'Bearer $accessToken'})
+        .timeout(const Duration(seconds: 8));
+    if (res.statusCode >= 400) {
+      throw _parseError(res);
+    }
+    return jsonDecode(res.body) as List<dynamic>;
+  }
+
+  Future<Map<String, dynamic>> submitStudentVerification(
+    String accessToken, {
+    String? collegeId,
+    String? studentEmail,
+    String? enrollmentNumber,
+  }) {
+    return _sendJson(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/me/student-verification'),
+      token: accessToken,
+      body: {
+        if (collegeId != null && collegeId.isNotEmpty) 'collegeId': collegeId,
+        if (studentEmail != null && studentEmail.trim().isNotEmpty)
+          'studentEmail': studentEmail.trim(),
+        if (enrollmentNumber != null && enrollmentNumber.trim().isNotEmpty)
+          'enrollmentNumber': enrollmentNumber.trim(),
+      },
+    );
+  }
+
+  Future<List<ListingModel>> getRecommendations({String? accessToken, int limit = 6}) async {
+    final uri = Uri.parse('${AppConfig.apiBaseUrl}/listings/recommendations')
+        .replace(queryParameters: {'limit': '$limit'});
+    final headers = <String, String>{
+      if (accessToken != null && accessToken.isNotEmpty) 'Authorization': 'Bearer $accessToken',
+    };
+    final res = await http.get(uri, headers: headers).timeout(const Duration(seconds: 8));
+    if (res.statusCode >= 400) {
+      throw _parseError(res);
+    }
+    final rows = jsonDecode(res.body) as List<dynamic>;
+    return rows.map((e) => ListingModel.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<void> addToWishlist(String accessToken, String listingId) async {
+    await _sendJson(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/me/wishlist/$listingId'),
+      token: accessToken,
+    );
+  }
+
+  Future<void> removeFromWishlist(String accessToken, String listingId) async {
+    await _sendJson(
+      'DELETE',
+      Uri.parse('${AppConfig.apiBaseUrl}/me/wishlist/$listingId'),
+      token: accessToken,
+    );
+  }
+
+  Future<List<dynamic>> getWishlist(String accessToken) async {
+    final uri = Uri.parse('${AppConfig.apiBaseUrl}/me/wishlist');
+    final res = await http
+        .get(uri, headers: {'Authorization': 'Bearer $accessToken'})
+        .timeout(const Duration(seconds: 8));
+    if (res.statusCode >= 400) {
+      throw _parseError(res);
+    }
+    return jsonDecode(res.body) as List<dynamic>;
+  }
+
   Future<Map<String, dynamic>> _sendJson(
     String method,
     Uri uri, {
@@ -252,6 +456,12 @@ class BookBridgeApiClient {
         res = await http
             .post(uri, headers: headers, body: jsonEncode(body ?? {}))
             .timeout(const Duration(seconds: 8));
+      } else if (method == 'PATCH') {
+        res = await http
+            .patch(uri, headers: headers, body: body != null ? jsonEncode(body) : null)
+            .timeout(const Duration(seconds: 8));
+      } else if (method == 'DELETE') {
+        res = await http.delete(uri, headers: headers).timeout(const Duration(seconds: 8));
       } else {
         throw ApiException('Unsupported method $method');
       }

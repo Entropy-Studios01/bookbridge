@@ -16,6 +16,7 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   List<ListingModel> _recent = [];
+  List<ListingModel> _recommended = [];
   bool _loadingListings = true;
   String? _listingsNote;
 
@@ -31,9 +32,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _listingsNote = null;
     });
     try {
-      final items = await ref.read(apiClientProvider).discoverListings(limit: 4);
+      final api = ref.read(apiClientProvider);
+      final token = ref.read(authSessionProvider).accessToken;
+      final items = await api.discoverListings(limit: 4);
+      final recs = await api.getRecommendations(accessToken: token, limit: 3).catchError((_) => <ListingModel>[]);
       if (mounted) {
-        setState(() => _recent = items);
+        setState(() {
+          _recent = items;
+          _recommended = recs;
+        });
       }
     } catch (err) {
       if (mounted) {
@@ -241,6 +248,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               const BookBridgeNoticeBanner(
                 message: 'No listings posted yet. Tap List in the bottom bar to publish the first book.',
               ),
+            if (_recommended.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Text(
+                'Recommended For You',
+                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 10),
+              ..._recommended.map(
+                (item) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: ListingSummaryCard(
+                    listing: item,
+                    onTap: () => context.push('/listings/${item.id}'),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 20),
 
             // Backend API Connectivity

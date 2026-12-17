@@ -2,10 +2,17 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ImagePlus, Trash2 } from 'lucide-react';
+import { ImagePlus, Sparkles, Trash2 } from 'lucide-react';
 import { ErrorBanner, SuccessBanner } from '@/components/state-banners';
 import { bookbridgeApi, resolveMediaUrl } from '@/lib/api-client';
-import type { BookCondition, Listing, ListingImage, ListingStatus, ListingType } from '@/lib/types';
+import type {
+  BookCondition,
+  Listing,
+  ListingImage,
+  ListingStatus,
+  ListingType,
+  MetadataSuggestionResult,
+} from '@/lib/types';
 
 export function ListingForm({
   initialListing,
@@ -56,8 +63,73 @@ export function ListingForm({
   );
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [lookingUpIsbn, setLookingUpIsbn] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestion, setSuggestion] = useState<MetadataSuggestionResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  const handleIsbnLookup = async () => {
+    if (!isbn.trim()) return;
+    setLookingUpIsbn(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const result = await bookbridgeApi.lookupBookByIsbn(isbn.trim());
+      if (result.source === 'NOT_FOUND') {
+        setSuccess(
+          'ISBN checksum is valid, but no public metadata match was found. Enter details manually.',
+        );
+        return;
+      }
+      if (result.title && !title.trim()) setTitle(result.title);
+      if (result.author && !author.trim()) setAuthor(result.author);
+      if (result.publisher && !publisher.trim()) setPublisher(result.publisher);
+      if (result.edition && !edition.trim()) setEdition(result.edition);
+      if (result.subject && !subject.trim()) setSubject(result.subject);
+      if (result.language && language === 'English') setLanguage(result.language);
+      setSuccess(
+        `Metadata pre-filled from ${result.source === 'LOCAL_CATALOG' ? 'BookBridge Catalog' : 'Open Library'}.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ISBN lookup failed');
+    } finally {
+      setLookingUpIsbn(false);
+    }
+  };
+
+  const handleSuggestMetadata = async () => {
+    if (title.trim().length < 2) {
+      setError('Enter at least 2 characters in Book Title to generate suggestions.');
+      return;
+    }
+    setSuggesting(true);
+    setError(null);
+    try {
+      const res = await bookbridgeApi.suggestListingMetadata({
+        title: title.trim(),
+        author: author.trim() || undefined,
+        condition,
+        isbn: isbn.trim() || undefined,
+      });
+      setSuggestion(res);
+      if (res.suggestedSubject && !subject.trim()) setSubject(res.suggestedSubject);
+      if (res.suggestedCourseOrExam && !courseOrExam.trim()) {
+        setCourseOrExam(res.suggestedCourseOrExam);
+      }
+      if (
+        listingType === 'SALE' &&
+        !priceInr.trim() &&
+        res.suggestedPriceRangeInr?.median
+      ) {
+        setPriceInr(String(res.suggestedPriceRangeInr.median));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to fetch smart suggestions');
+    } finally {
+      setSuggesting(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -182,7 +254,18 @@ export function ListingForm({
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
-          <label className="mb-1 block text-xs font-medium text-ink-700">Book Title *</label>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label className="block text-xs font-medium text-ink-700">Book Title *</label>
+            <button
+              type="button"
+              onClick={() => void handleSuggestMetadata()}
+              disabled={suggesting}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {suggesting ? 'Analyzing...' : 'Smart Fill Subject & Price'}
+            </button>
+          </div>
           <input
             type="text"
             required
@@ -245,13 +328,23 @@ export function ListingForm({
             <label className="mb-1 block text-xs font-medium text-ink-700">
               ISBN-10 or ISBN-13 (optional)
             </label>
-            <input
-              type="text"
-              value={isbn}
-              onChange={(e) => setIsbn(e.target.value)}
-              placeholder="e.g. 9788177091878"
-              className="bookbridge-input"
-            />
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={isbn}
+                onChange={(e) => setIsbn(e.target.value)}
+                placeholder="e.g. 9788177091878"
+                className="bookbridge-input"
+              />
+              <button
+                type="button"
+                onClick={() => void handleIsbnLookup()}
+                disabled={lookingUpIsbn || !isbn.trim()}
+                className="bookbridge-btn-secondary shrink-0 px-3 py-2 text-xs"
+              >
+                {lookingUpIsbn ? 'Lookup...' : 'Lookup'}
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -484,6 +577,30 @@ export function ListingForm({
           </div>
         )}
       </div>
+
+      {suggestion ? (
+        <div className="rounded-xl border border-brand-600/20 bg-brand-50/70 p-4 text-xs text-ink-800">
+          <div className="font-semibold text-brand-700">Listing Assistant &amp; Condition Checklist</div>
+          {suggestion.suggestedPriceRangeInr ? (
+            <p className="mt-1">
+              Comparable live listings ({suggestion.suggestedPriceRangeInr.sampleSize} found):{' '}
+              <strong>
+                ₹{suggestion.suggestedPriceRangeInr.min} – ₹{suggestion.suggestedPriceRangeInr.max}
+              </strong>{' '}
+              (median ₹{suggestion.suggestedPriceRangeInr.median})
+            </p>
+          ) : (
+            <p className="mt-1 text-ink-600">
+              No comparable priced listings found yet — enter a fair price based on condition.
+            </p>
+          )}
+          <ul className="mt-2 list-disc space-y-1 pl-4 text-ink-700">
+            {suggestion.conditionChecklist.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <div className="flex justify-end gap-3 border-t border-paper-200 pt-5">
         <button type="submit" disabled={saving} className="bookbridge-btn-primary px-6">
