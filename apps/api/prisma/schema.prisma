@@ -1,4 +1,4 @@
-// BOOKBRIDGE Prisma Schema — Phase 1 Foundation
+// BOOKBRIDGE Prisma Schema — Complete MVP Schema (Phases 1–3)
 // PostgreSQL via Supabase (managed DB only; business logic lives in NestJS API)
 
 generator client {
@@ -48,6 +48,61 @@ enum ListingStatus {
   REMOVED
 }
 
+enum RequestType {
+  PURCHASE
+  DONATION
+}
+
+enum OrderRequestStatus {
+  REQUESTED
+  ACCEPTED
+  PAYMENT_PENDING
+  CONFIRMED
+  READY_FOR_PICKUP_OR_SHIPPED
+  COMPLETED
+  CANCELLED
+  DISPUTED
+}
+
+enum FulfilmentMethod {
+  PICKUP
+  SHIPPING
+}
+
+enum ExchangeProposalStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELLED
+  COMPLETED
+}
+
+enum ReportTargetType {
+  LISTING
+  USER
+  MESSAGE
+  ORDER_REQUEST
+}
+
+enum ReportStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
+enum NotificationType {
+  ORDER_REQUEST_CREATED
+  ORDER_REQUEST_UPDATED
+  DONATION_REQUEST_CREATED
+  DONATION_REQUEST_UPDATED
+  EXCHANGE_PROPOSAL_CREATED
+  EXCHANGE_PROPOSAL_UPDATED
+  NEW_MESSAGE
+  REVIEW_RECEIVED
+  MODERATION_ACTION
+}
+
 model User {
   id                String     @id @default(uuid()) @db.Uuid
   name              String     @db.VarChar(120)
@@ -68,9 +123,21 @@ model User {
   updatedAt         DateTime   @updatedAt @map("updated_at")
   deletedAt         DateTime?  @map("deleted_at")
 
-  refreshTokens      RefreshToken[]
-  verificationTokens VerificationToken[]
-  listings           Listing[]
+  refreshTokens          RefreshToken[]
+  verificationTokens     VerificationToken[]
+  listings               Listing[]
+  requestsMade           OrderRequest[]     @relation("RequesterOrders")
+  requestsOwned          OrderRequest[]     @relation("OwnerOrders")
+  exchangeProposalsMade  ExchangeProposal[] @relation("ProposerExchanges")
+  conversationsAsBuyer   Conversation[]     @relation("BuyerConversations")
+  conversationsAsOwner   Conversation[]     @relation("OwnerConversations")
+  messagesSent           Message[]          @relation("MessageSender")
+  wishlistItems          WishlistItem[]
+  reviewsWritten         Review[]           @relation("ReviewsWritten")
+  reviewsReceived        Review[]           @relation("ReviewsReceived")
+  reportsSubmitted       Report[]           @relation("ReportsSubmitted")
+  notifications          Notification[]
+  adminAuditLogs         AdminAuditLog[]    @relation("AdminActor")
 
   @@index([city, state])
   @@index([status])
@@ -161,9 +228,14 @@ model Listing {
   updatedAt           DateTime      @updatedAt @map("updated_at")
   deletedAt           DateTime?     @map("deleted_at")
 
-  owner  User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  book   Book?          @relation(fields: [bookId], references: [id], onDelete: SetNull)
-  images ListingImage[]
+  owner                   User               @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  book                    Book?              @relation(fields: [bookId], references: [id], onDelete: SetNull)
+  images                  ListingImage[]
+  requests                OrderRequest[]
+  conversations           Conversation[]
+  exchangeProposalsTarget ExchangeProposal[] @relation("TargetListingProposals")
+  exchangeProposalsOffered ExchangeProposal[] @relation("OfferedListingProposals")
+  wishlistEntries         WishlistItem[]
 
   @@index([ownerId])
   @@index([bookId])
@@ -186,4 +258,167 @@ model ListingImage {
 
   @@index([listingId, sortOrder])
   @@map("listing_images")
+}
+
+model OrderRequest {
+  id                   String             @id @default(uuid()) @db.Uuid
+  listingId            String             @map("listing_id") @db.Uuid
+  requesterId          String             @map("requester_id") @db.Uuid
+  ownerId              String             @map("owner_id") @db.Uuid
+  requestType          RequestType        @map("request_type")
+  status               OrderRequestStatus @default(REQUESTED)
+  fulfilmentMethod     FulfilmentMethod   @default(PICKUP) @map("fulfilment_method")
+  note                 String?            @db.Text
+  requesterConfirmedAt DateTime?          @map("requester_confirmed_at")
+  ownerConfirmedAt     DateTime?          @map("owner_confirmed_at")
+  createdAt            DateTime           @default(now()) @map("created_at")
+  updatedAt            DateTime           @updatedAt @map("updated_at")
+
+  listing   Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  requester User     @relation("RequesterOrders", fields: [requesterId], references: [id], onDelete: Cascade)
+  owner     User     @relation("OwnerOrders", fields: [ownerId], references: [id], onDelete: Cascade)
+  reviews   Review[]
+
+  @@index([listingId])
+  @@index([requesterId])
+  @@index([ownerId])
+  @@index([status])
+  @@map("order_requests")
+}
+
+model ExchangeProposal {
+  id                String                 @id @default(uuid()) @db.Uuid
+  listingId         String                 @map("listing_id") @db.Uuid
+  proposerId        String                 @map("proposer_id") @db.Uuid
+  offeredListingId  String                 @map("offered_listing_id") @db.Uuid
+  message           String?                @db.Text
+  status            ExchangeProposalStatus @default(PENDING)
+  proposerConfirmed Boolean                @default(false) @map("proposer_confirmed")
+  ownerConfirmed    Boolean                @default(false) @map("owner_confirmed")
+  createdAt         DateTime               @default(now()) @map("created_at")
+  updatedAt         DateTime               @updatedAt @map("updated_at")
+
+  listing        Listing @relation("TargetListingProposals", fields: [listingId], references: [id], onDelete: Cascade)
+  offeredListing Listing @relation("OfferedListingProposals", fields: [offeredListingId], references: [id], onDelete: Cascade)
+  proposer       User    @relation("ProposerExchanges", fields: [proposerId], references: [id], onDelete: Cascade)
+
+  @@index([listingId])
+  @@index([proposerId])
+  @@index([offeredListingId])
+  @@index([status])
+  @@map("exchange_proposals")
+}
+
+model Conversation {
+  id                 String   @id @default(uuid()) @db.Uuid
+  listingId          String   @map("listing_id") @db.Uuid
+  buyerOrRequesterId String   @map("buyer_or_requester_id") @db.Uuid
+  ownerId            String   @map("owner_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  listing          Listing   @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  buyerOrRequester User      @relation("BuyerConversations", fields: [buyerOrRequesterId], references: [id], onDelete: Cascade)
+  owner            User      @relation("OwnerConversations", fields: [ownerId], references: [id], onDelete: Cascade)
+  messages         Message[]
+
+  @@unique([listingId, buyerOrRequesterId])
+  @@index([buyerOrRequesterId])
+  @@index([ownerId])
+  @@map("conversations")
+}
+
+model Message {
+  id             String    @id @default(uuid()) @db.Uuid
+  conversationId String    @map("conversation_id") @db.Uuid
+  senderId       String    @map("sender_id") @db.Uuid
+  messageText    String    @map("message_text") @db.Text
+  createdAt      DateTime  @default(now()) @map("created_at")
+  readAt         DateTime? @map("read_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model WishlistItem {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  listingId String   @map("listing_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, listingId])
+  @@index([userId])
+  @@map("wishlist_items")
+}
+
+model Review {
+  id             String   @id @default(uuid()) @db.Uuid
+  reviewerId     String   @map("reviewer_id") @db.Uuid
+  reviewedUserId String   @map("reviewed_user_id") @db.Uuid
+  orderRequestId String   @map("order_request_id") @db.Uuid
+  rating         Int
+  comment        String?  @db.Text
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  reviewer     User         @relation("ReviewsWritten", fields: [reviewerId], references: [id], onDelete: Cascade)
+  reviewedUser User         @relation("ReviewsReceived", fields: [reviewedUserId], references: [id], onDelete: Cascade)
+  orderRequest OrderRequest @relation(fields: [orderRequestId], references: [id], onDelete: Cascade)
+
+  @@unique([reviewerId, orderRequestId])
+  @@index([reviewedUserId])
+  @@map("reviews")
+}
+
+model Report {
+  id         String           @id @default(uuid()) @db.Uuid
+  reporterId String           @map("reporter_id") @db.Uuid
+  targetType ReportTargetType @map("target_type")
+  targetId   String           @map("target_id") @db.Uuid
+  reason     String           @db.VarChar(120)
+  details    String?          @db.Text
+  status     ReportStatus     @default(OPEN)
+  createdAt  DateTime         @default(now()) @map("created_at")
+  updatedAt  DateTime         @updatedAt @map("updated_at")
+
+  reporter User @relation("ReportsSubmitted", fields: [reporterId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+  @@map("reports")
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      NotificationType
+  payload   Json
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model AdminAuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  adminId    String   @map("admin_id") @db.Uuid
+  action     String   @db.VarChar(120)
+  targetType String   @map("target_type") @db.VarChar(80)
+  targetId   String   @map("target_id") @db.Uuid
+  notes      String?  @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  admin User @relation("AdminActor", fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId, createdAt])
+  @@index([targetType, targetId])
+  @@map("admin_audit_logs")
 }

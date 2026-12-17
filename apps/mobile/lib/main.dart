@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/router/app_router.dart';
+import 'core/theme/app_theme.dart';
 
 void main() {
   runApp(const ProviderScope(child: BookBridgeApp()));
@@ -14,13 +15,7 @@ class BookBridgeApp extends StatelessWidget {
     return MaterialApp.router(
       title: 'BOOKBRIDGE',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0F766E),
-          brightness: Brightness.light,
-        ),
-        useMaterial3: true,
-      ),
+      theme: BookBridgeTheme.light(),
       routerConfig: appRouter,
     );
   }

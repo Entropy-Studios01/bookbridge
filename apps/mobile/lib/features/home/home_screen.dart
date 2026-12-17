@@ -1,46 +1,106 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/network/api_client.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/state_widgets.dart';
+import '../auth/auth_provider.dart';
 import '../health/api_health_provider.dart';
 
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  List<ListingModel> _recent = [];
+  bool _loadingListings = true;
+  String? _listingsNote;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRecent();
+  }
+
+  Future<void> _loadRecent() async {
+    setState(() {
+      _loadingListings = true;
+      _listingsNote = null;
+    });
+    try {
+      final items = await ref.read(apiClientProvider).discoverListings(limit: 4);
+      if (mounted) {
+        setState(() => _recent = items);
+      }
+    } catch (err) {
+      if (mounted) {
+        setState(() {
+          _listingsNote = err.toString().contains('500')
+              ? 'API server is running; live listings will load once Supabase PostgreSQL is connected.'
+              : err.toString();
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _loadingListings = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final healthState = ref.watch(apiHealthProvider);
+    final authState = ref.watch(authSessionProvider);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'BOOKBRIDGE',
-          style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 0.6),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: BookBridgeColors.forestTeal,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Icon(Icons.menu_book_rounded, color: Colors.white, size: 18),
+            ),
+            const SizedBox(width: 10),
+            const Text(
+              'BOOKBRIDGE',
+              style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.4, fontSize: 18),
+            ),
+          ],
         ),
         actions: [
-          TextButton.icon(
-            onPressed: () => context.push('/auth'),
-            icon: const Icon(Icons.person_outline),
-            label: const Text('Sign In'),
-          ),
+          if (!authState.isAuthenticated)
+            TextButton.icon(
+              onPressed: () => context.push('/auth'),
+              icon: const Icon(Icons.person_outline, size: 18),
+              label: const Text('Sign In'),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Chip(
+                label: Text(authState.user!.name.split(' ').first),
+                backgroundColor: BookBridgeColors.forestTealLight,
+              ),
+            ),
         ],
       ),
-      body: SafeArea(
+      body: RefreshIndicator(
+        onRefresh: _loadRecent,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
+            // Editorial Hero Card
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
+                color: BookBridgeColors.forestTeal,
                 borderRadius: BorderRadius.circular(16),
-                gradient: LinearGradient(
-                  colors: [
-                    theme.colorScheme.primary,
-                    theme.colorScheme.primaryContainer,
-                  ],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -48,63 +108,77 @@ class HomeScreen extends ConsumerWidget {
                   Text(
                     'Find your next book.\nGive your old books a new story.',
                     style: theme.textTheme.headlineSmall?.copyWith(
-                      color: theme.colorScheme.onPrimary,
-                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      height: 1.25,
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    'Buy, sell, donate, or exchange academic and everyday books across your community.',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onPrimary.withValues(alpha: 0.9),
-                    ),
+                  const Text(
+                    'Discover affordable textbooks, free donations, and reader-to-reader book swaps.',
+                    style: TextStyle(color: Color(0xFFE6F2F0), fontSize: 13.5, height: 1.4),
                   ),
                   const SizedBox(height: 16),
-                  FilledButton.tonalIcon(
-                    onPressed: () => context.push('/browse'),
-                    icon: const Icon(Icons.search),
-                    label: const Text('Browse & Search Books'),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: BookBridgeColors.forestTeal,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: () => context.go('/browse'),
+                      icon: const Icon(Icons.search),
+                      label: const Text('Search by Title, Author, ISBN or Exam'),
+                    ),
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 20),
+
+            // Explore Modes
             Text(
               'Explore Modes',
               style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
                   child: _ModeCard(
                     icon: Icons.shopping_bag_outlined,
+                    accent: BookBridgeColors.forestTeal,
                     title: 'Buy & Sell',
-                    subtitle: 'Affordable used books',
-                    onTap: () => context.push('/browse?type=SALE'),
+                    subtitle: 'Used books',
+                    onTap: () => context.go('/browse?type=SALE'),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: _ModeCard(
                     icon: Icons.volunteer_activism_outlined,
+                    accent: const Color(0xFF047857),
                     title: 'Donate',
-                    subtitle: 'Free books for learners',
-                    onTap: () => context.push('/browse?type=DONATION'),
+                    subtitle: 'Free books',
+                    onTap: () => context.go('/browse?type=DONATION'),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: _ModeCard(
                     icon: Icons.swap_horiz_rounded,
+                    accent: BookBridgeColors.terracotta,
                     title: 'Exchange',
-                    subtitle: 'Swap with readers',
-                    onTap: () => context.push('/browse?type=EXCHANGE'),
+                    subtitle: 'Book swap',
+                    onTap: () => context.go('/browse?type=EXCHANGE'),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 20),
+
+            // Categories
             Text(
               'Popular Categories',
               style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
@@ -113,18 +187,66 @@ class HomeScreen extends ConsumerWidget {
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: const [
-                Chip(label: Text('Engineering')),
-                Chip(label: Text('Competitive Exams')),
-                Chip(label: Text('School Textbooks')),
-                Chip(label: Text('Literature')),
-                Chip(label: Text('Hindi & Regional')),
+              children: [
+                'Engineering',
+                'Competitive Exams',
+                'School Textbooks',
+                'Medical',
+                'Literature',
+              ]
+                  .map(
+                    (cat) => ActionChip(
+                      label: Text(cat),
+                      backgroundColor: Colors.white,
+                      side: const BorderSide(color: BookBridgeColors.paperBorder),
+                      onPressed: () => context.go('/browse?q=${Uri.encodeComponent(cat)}'),
+                    ),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 22),
+
+            // Recently Listed Books
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Recently Listed',
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                TextButton(
+                  onPressed: () => context.go('/browse'),
+                  child: const Text('See all'),
+                ),
               ],
             ),
-            const SizedBox(height: 24),
+            if (_loadingListings)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_recent.isNotEmpty)
+              ..._recent.map(
+                (item) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: ListingSummaryCard(
+                    listing: item,
+                    onTap: () => context.push('/listings/${item.id}'),
+                  ),
+                ),
+              )
+            else if (_listingsNote != null)
+              BookBridgeNoticeBanner(message: _listingsNote!)
+            else
+              const BookBridgeNoticeBanner(
+                message: 'No listings posted yet. Tap List in the bottom bar to publish the first book.',
+              ),
+            const SizedBox(height: 20),
+
+            // Backend API Connectivity
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -132,25 +254,21 @@ class HomeScreen extends ConsumerWidget {
                       children: [
                         Icon(
                           healthState.isHealthy ? Icons.cloud_done_outlined : Icons.dns_outlined,
-                          color: healthState.isHealthy ? Colors.green : theme.colorScheme.primary,
+                          color: healthState.isHealthy ? Colors.green : BookBridgeColors.forestTeal,
+                          size: 20,
                         ),
                         const SizedBox(width: 8),
-                        Expanded(
+                        const Expanded(
                           child: Text(
                             'Backend API Connectivity',
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
                     if (healthState.isLoading)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: LinearProgressIndicator(),
-                      )
+                      const LinearProgressIndicator()
                     else if (healthState.isHealthy)
                       Text(
                         'Connected: API status is ${healthState.status} (${healthState.environment ?? 'dev'})',
@@ -159,18 +277,19 @@ class HomeScreen extends ConsumerWidget {
                     else if (healthState.errorMessage != null)
                       Text(
                         healthState.errorMessage!,
-                        style: TextStyle(color: theme.colorScheme.error),
+                        style: TextStyle(color: theme.colorScheme.error, fontSize: 12.5),
                       )
                     else
                       const Text(
-                        'Tap below to test live connectivity from this Android emulator to the NestJS API.',
+                        'Verify live connection from this Android phone to the NestJS API.',
+                        style: TextStyle(fontSize: 12.5, color: BookBridgeColors.inkMuted),
                       ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     OutlinedButton.icon(
                       onPressed: healthState.isLoading
                           ? null
                           : () => ref.read(apiHealthProvider.notifier).checkHealth(),
-                      icon: const Icon(Icons.refresh),
+                      icon: const Icon(Icons.refresh, size: 18),
                       label: const Text('Check API Health'),
                     ),
                   ],
@@ -187,19 +306,20 @@ class HomeScreen extends ConsumerWidget {
 class _ModeCard extends StatelessWidget {
   const _ModeCard({
     required this.icon,
+    required this.accent,
     required this.title,
     required this.subtitle,
     required this.onTap,
   });
 
   final IconData icon;
+  final Color accent;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -209,19 +329,19 @@ class _ModeCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, color: theme.colorScheme.primary),
+              Icon(icon, color: accent, size: 22),
               const SizedBox(height: 8),
               Text(
                 title,
-                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 2),
               Text(
                 subtitle,
-                style: theme.textTheme.bodySmall,
-                maxLines: 2,
+                style: const TextStyle(fontSize: 11.5, color: BookBridgeColors.inkMuted),
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ],

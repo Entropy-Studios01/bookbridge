@@ -9,6 +9,8 @@ build/
 .next/
 out/
 coverage/
+*.tsbuildinfo
+apps/web/next-env.d.ts
 
 # Environment variables (never commit real secrets)
 .env

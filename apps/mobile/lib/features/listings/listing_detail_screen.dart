@@ -1,0 +1,156 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../core/network/api_client.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/state_widgets.dart';
+import '../auth/auth_provider.dart';
+
+class ListingDetailScreen extends ConsumerStatefulWidget {
+  const ListingDetailScreen({super.key, required this.listingId});
+
+  final String listingId;
+
+  @override
+  ConsumerState<ListingDetailScreen> createState() => _ListingDetailScreenState();
+}
+
+class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
+  ListingModel? _listing;
+  bool _loading = true;
+  String? _error;
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final item = await ref.read(apiClientProvider).getListing(widget.listingId);
+      if (mounted) setState(() => _listing = item);
+    } catch (err) {
+      if (mounted) setState(() => _error = err.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _sendRequest() async {
+    final auth = ref.read(authSessionProvider);
+    if (!auth.isAuthenticated) {
+      context.push('/auth');
+      return;
+    }
+    if (_listing == null) return;
+    setState(() => _submitting = true);
+    try {
+      await ref.read(apiClientProvider).createRequest(
+            accessToken: auth.accessToken!,
+            listingId: _listing!.id,
+            fulfilmentMethod: _listing!.pickupAvailable ? 'PICKUP' : 'SHIPPING',
+          );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Request sent successfully!')),
+        );
+      }
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(err.toString())),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Book Details')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null || _listing == null
+              ? Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: BookBridgeNoticeBanner(
+                    message: _error ?? 'Listing not found',
+                    isError: true,
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _listing!.title,
+                              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'by ${_listing!.author}',
+                              style: const TextStyle(color: BookBridgeColors.inkMuted),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              _listing!.listingType == 'SALE'
+                                  ? '₹${_listing!.priceInr ?? 0}${_listing!.negotiable ? ' (Negotiable)' : ''}'
+                                  : _listing!.listingType == 'DONATION'
+                                      ? 'Free Donation'
+                                      : 'Book Exchange',
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: BookBridgeColors.forestTeal,
+                              ),
+                            ),
+                            const Divider(height: 24),
+                            Text(_listing!.description),
+                            const SizedBox(height: 14),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                Chip(label: Text(formatConditionLabel(_listing!.condition))),
+                                Chip(label: Text(_listing!.subject)),
+                                Chip(label: Text('${_listing!.city}, ${_listing!.state}')),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    FilledButton(
+                      onPressed: _submitting ? null : _sendRequest,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        child: Text(
+                          _submitting
+                              ? 'Sending...'
+                              : _listing!.listingType == 'DONATION'
+                                  ? 'Request Donated Book'
+                                  : 'Send Purchase Request',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+    );
+  }
+}

@@ -2,15 +2,23 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { AdminModule } from './admin/admin.module';
 import { AuthModule } from './auth/auth.module';
 import { BooksModule } from './books/books.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { StorageModule } from './common/storage/storage.module';
 import { validateEnv } from './config/env.validation';
+import { ConversationsModule } from './conversations/conversations.module';
+import { ExchangesModule } from './exchanges/exchanges.module';
 import { HealthModule } from './health/health.module';
 import { ListingsModule } from './listings/listings.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { OrdersModule } from './orders/orders.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { ReportsModule } from './reports/reports.module';
+import { ReviewsModule } from './reviews/reviews.module';
 import { UsersModule } from './users/users.module';
+import { WishlistModule } from './wishlist/wishlist.module';
 
 @Module({
   imports: [
@@ -30,11 +38,19 @@ import { UsersModule } from './users/users.module';
     }),
     PrismaModule,
     StorageModule,
+    NotificationsModule,
     HealthModule,
     AuthModule,
     UsersModule,
     BooksModule,
     ListingsModule,
+    OrdersModule,
+    ExchangesModule,
+    ConversationsModule,
+    WishlistModule,
+    ReviewsModule,
+    ReportsModule,
+    AdminModule,
   ],
   providers: [
     {

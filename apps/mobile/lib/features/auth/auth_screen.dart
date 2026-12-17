@@ -1,39 +1,62 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../core/widgets/state_widgets.dart';
+import 'auth_provider.dart';
 
-class AuthScreen extends StatefulWidget {
+class AuthScreen extends ConsumerStatefulWidget {
   const AuthScreen({super.key});
 
   @override
-  State<AuthScreen> createState() => _AuthScreenState();
+  ConsumerState<AuthScreen> createState() => _AuthScreenState();
 }
 
-class _AuthScreenState extends State<AuthScreen> {
+class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  bool _isRegister = false;
   bool _obscurePassword = true;
 
   @override
   void dispose() {
+    _nameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
 
-  void _submit() {
-    if (_formKey.currentState?.validate() ?? false) {
+  Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final notifier = ref.read(authSessionProvider.notifier);
+    final ok = _isRegister
+        ? await notifier.register(
+            name: _nameController.text.trim(),
+            email: _emailController.text.trim(),
+            password: _passwordController.text,
+          )
+        : await notifier.login(
+            _emailController.text.trim(),
+            _passwordController.text,
+          );
+
+    if (ok && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Form validated! Full login connects once Supabase DB is active.'),
-        ),
+        SnackBar(content: Text(_isRegister ? 'Account created!' : 'Signed in successfully!')),
       );
+      context.pop();
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final authState = ref.watch(authSessionProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('Sign In to BOOKBRIDGE')),
+      appBar: AppBar(
+        title: Text(_isRegister ? 'Create BOOKBRIDGE Account' : 'Sign In to BOOKBRIDGE'),
+      ),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
@@ -42,28 +65,40 @@ class _AuthScreenState extends State<AuthScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Welcome back',
-                  style: Theme.of(context)
-                      .textTheme
-                      .headlineSmall
-                      ?.copyWith(fontWeight: FontWeight.bold),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Sign In')),
+                    ButtonSegment(value: true, label: Text('Register')),
+                  ],
+                  selected: {_isRegister},
+                  onSelectionChanged: (val) => setState(() => _isRegister = val.first),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 18),
+                if (authState.error != null) ...[
+                  BookBridgeNoticeBanner(message: authState.error!, isError: true),
+                  const SizedBox(height: 14),
+                ],
+                if (_isRegister) ...[
+                  TextFormField(
+                    controller: _nameController,
+                    decoration: const InputDecoration(
+                      labelText: 'Full Name',
+                      prefixIcon: Icon(Icons.person_outline),
+                    ),
+                    validator: (v) =>
+                        _isRegister && (v == null || v.trim().length < 2) ? 'Enter your name' : null,
+                  ),
+                  const SizedBox(height: 14),
+                ],
                 TextFormField(
                   controller: _emailController,
                   keyboardType: TextInputType.emailAddress,
                   decoration: const InputDecoration(
                     labelText: 'Email',
-                    border: OutlineInputBorder(),
                     prefixIcon: Icon(Icons.email_outlined),
                   ),
-                  validator: (value) {
-                    if (value == null || !value.contains('@')) {
-                      return 'Enter a valid email address';
-                    }
-                    return null;
-                  },
+                  validator: (value) =>
+                      value == null || !value.contains('@') ? 'Enter a valid email address' : null,
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
@@ -71,26 +106,28 @@ class _AuthScreenState extends State<AuthScreen> {
                   obscureText: _obscurePassword,
                   decoration: InputDecoration(
                     labelText: 'Password',
-                    border: const OutlineInputBorder(),
                     prefixIcon: const Icon(Icons.lock_outline),
                     suffixIcon: IconButton(
                       icon: Icon(_obscurePassword ? Icons.visibility : Icons.visibility_off),
                       onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
                     ),
                   ),
-                  validator: (value) {
-                    if (value == null || value.length < 8) {
-                      return 'Password must be at least 8 characters';
-                    }
-                    return null;
-                  },
+                  validator: (value) => value == null || value.length < 8
+                      ? 'Password must be at least 8 characters'
+                      : null,
                 ),
                 const SizedBox(height: 20),
                 FilledButton(
-                  onPressed: _submit,
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 14),
-                    child: Text('Sign In'),
+                  onPressed: authState.isLoading ? null : _submit,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    child: Text(
+                      authState.isLoading
+                          ? 'Please wait...'
+                          : _isRegister
+                              ? 'Create Free Account'
+                              : 'Sign In',
+                    ),
                   ),
                 ),
               ],
