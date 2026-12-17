@@ -5,7 +5,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 
-describe('BOOKBRIDGE API Phase 0 (e2e)', () => {
+describe('BOOKBRIDGE API Phase 0 & Phase 1 Routes (e2e)', () => {
   let app: INestApplication;
 
   beforeAll(async () => {
@@ -51,10 +51,32 @@ describe('BOOKBRIDGE API Phase 0 (e2e)', () => {
     });
   });
 
-  it('GET /api/docs-json serves OpenAPI specification', async () => {
+  it('GET /api/v1/me/profile requires JWT authentication', async () => {
+    await request(app.getHttpServer()).get('/api/v1/me/profile').expect(401);
+  });
+
+  it('POST /api/v1/auth/register rejects invalid or non-whitelisted fields', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        name: 'A',
+        email: 'not-an-email',
+        password: '123',
+        role: 'ADMIN',
+      })
+      .expect(400);
+
+    expect(response.body.statusCode).toBe(400);
+  });
+
+  it('GET /api/docs-json serves OpenAPI spec including Phase 1 endpoints', async () => {
     const response = await request(app.getHttpServer()).get('/api/docs-json').expect(200);
 
     expect(response.body.info.title).toBe('BOOKBRIDGE API');
     expect(response.body.paths['/api/v1/health']).toBeDefined();
+    expect(response.body.paths['/api/v1/auth/register']).toBeDefined();
+    expect(response.body.paths['/api/v1/listings']).toBeDefined();
+    expect(response.body.paths['/api/v1/books']).toBeDefined();
+    expect(response.body.paths['/api/v1/me/profile']).toBeDefined();
   });
 });

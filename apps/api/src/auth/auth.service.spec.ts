@@ -1,0 +1,191 @@
+import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
+import { UserRole, UserStatus } from '@prisma/client';
+import * as bcrypt from 'bcryptjs';
+import { PrismaService } from '../prisma/prisma.service';
+import { VerificationChannelAdapter } from './adapters/verification-channel.adapter';
+import { AuthService } from './auth.service';
+
+describe('AuthService', () => {
+  let authService: AuthService;
+  let prisma: {
+    user: { findFirst: jest.Mock; findUnique: jest.Mock; create: jest.Mock; update: jest.Mock };
+    refreshToken: {
+      findUnique: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+      updateMany: jest.Mock;
+    };
+    verificationToken: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
+    $transaction: jest.Mock;
+  };
+  let jwtService: { signAsync: jest.Mock; verifyAsync: jest.Mock };
+  let verificationAdapter: jest.Mocked<VerificationChannelAdapter>;
+
+  beforeEach(() => {
+    prisma = {
+      user: {
+        findFirst: jest.fn(),
+        findUnique: jest.fn(),
+        create: jest.fn(),
+        update: jest.fn(),
+      },
+      refreshToken: {
+        findUnique: jest.fn(),
+        create: jest.fn(),
+        update: jest.fn(),
+        updateMany: jest.fn(),
+      },
+      verificationToken: {
+        create: jest.fn(),
+        findFirst: jest.fn(),
+        update: jest.fn(),
+      },
+      $transaction: jest.fn(async (cb: (tx: typeof prisma) => unknown) => cb(prisma)),
+    };
+
+    jwtService = {
+      signAsync: jest
+        .fn()
+        .mockResolvedValueOnce('access.jwt.token')
+        .mockResolvedValueOnce('refresh.jwt.token'),
+      verifyAsync: jest.fn(),
+    };
+
+    verificationAdapter = {
+      sendEmailVerification: jest.fn().mockResolvedValue(undefined),
+      sendPasswordReset: jest.fn().mockResolvedValue(undefined),
+    };
+
+    const configService = {
+      get: jest.fn((key: string, fallback?: unknown) => fallback),
+    } as unknown as ConfigService;
+
+    authService = new AuthService(
+      prisma as unknown as PrismaService,
+      jwtService as unknown as JwtService,
+      configService,
+      {
+        accessSecret: 'test-access-secret-with-at-least-32-chars',
+        refreshSecret: 'test-refresh-secret-with-at-least-32-chars',
+      },
+      verificationAdapter,
+    );
+  });
+
+  it('registers a new user with hashed password and issues token pair', async () => {
+    prisma.user.findFirst.mockResolvedValue(null);
+    prisma.user.create.mockResolvedValue({
+      id: 'user-1',
+      name: 'Aarav',
+      email: 'aarav@example.com',
+      role: UserRole.USER,
+      preferredLanguage: 'en',
+      emailVerifiedAt: null,
+    });
+    prisma.verificationToken.create.mockResolvedValue({ id: 'vt-1' });
+    prisma.refreshToken.create.mockResolvedValue({ id: 'rt-1' });
+
+    const res = await authService.register({
+      name: 'Aarav',
+      email: 'Aarav@Example.com',
+      password: 'Password123',
+    });
+
+    expect(res.accessToken).toBe('access.jwt.token');
+    expect(res.refreshToken).toBe('refresh.jwt.token');
+    expect(res.user.email).toBe('aarav@example.com');
+    const createArgs = prisma.user.create.mock.calls[0][0];
+    expect(createArgs.data.passwordHash).not.toBe('Password123');
+    expect(verificationAdapter.sendEmailVerification).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects duplicate email registration', async () => {
+    prisma.user.findFirst.mockResolvedValue({ id: 'existing-1', email: 'aarav@example.com' });
+
+    await expect(
+      authService.register({
+        name: 'Aarav',
+        email: 'aarav@example.com',
+        password: 'Password123',
+      }),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('validates password and rejects invalid login', async () => {
+    const hash = await bcrypt.hash('Correct123', 4);
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'aarav@example.com',
+      passwordHash: hash,
+      status: UserStatus.ACTIVE,
+      deletedAt: null,
+    });
+
+    await expect(
+      authService.login({ email: 'aarav@example.com', password: 'WrongPassword1' }),
+    ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('detects refresh token reuse and revokes entire token family', async () => {
+    jwtService.verifyAsync.mockResolvedValue({
+      sub: 'user-1',
+      jti: 'jti-1',
+      familyId: 'fam-1',
+      type: 'refresh',
+    });
+    prisma.refreshToken.findUnique.mockResolvedValue({
+      id: 'rt-old',
+      userId: 'user-1',
+      familyId: 'fam-1',
+      revokedAt: new Date(),
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    await expect(authService.refresh('reused.refresh.token')).rejects.toThrow(
+      UnauthorizedException,
+    );
+    expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-1',
+        familyId: 'fam-1',
+        revokedAt: null,
+      },
+      data: { revokedAt: expect.any(Date) },
+    });
+  });
+
+  it('rotates valid refresh token and revokes previous token', async () => {
+    jwtService.verifyAsync.mockResolvedValue({
+      sub: 'user-1',
+      jti: 'jti-1',
+      familyId: 'fam-1',
+      type: 'refresh',
+    });
+    prisma.refreshToken.findUnique.mockResolvedValue({
+      id: 'rt-1',
+      userId: 'user-1',
+      familyId: 'fam-1',
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    prisma.user.findFirst.mockResolvedValue({
+      id: 'user-1',
+      name: 'Aarav',
+      email: 'aarav@example.com',
+      role: UserRole.USER,
+      preferredLanguage: 'en',
+      emailVerifiedAt: null,
+    });
+    prisma.refreshToken.create.mockResolvedValue({ id: 'rt-2' });
+
+    const result = await authService.refresh('valid.refresh.token');
+
+    expect(result.accessToken).toBe('access.jwt.token');
+    expect(prisma.refreshToken.update).toHaveBeenCalledWith({
+      where: { id: 'rt-1' },
+      data: { revokedAt: expect.any(Date), replacedByTokenId: 'rt-2' },
+    });
+  });
+});

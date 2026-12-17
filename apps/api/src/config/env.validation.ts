@@ -45,6 +45,22 @@ export class EnvironmentVariables {
   @IsOptional()
   DIRECT_URL?: string;
 
+  @IsString()
+  @IsOptional()
+  JWT_ACCESS_SECRET?: string;
+
+  @IsString()
+  @IsOptional()
+  JWT_REFRESH_SECRET?: string;
+
+  @IsString()
+  @IsOptional()
+  JWT_ACCESS_EXPIRES_IN = '15m';
+
+  @IsString()
+  @IsOptional()
+  JWT_REFRESH_EXPIRES_IN = '7d';
+
   @Type(() => Number)
   @IsInt()
   @Min(1000)
@@ -56,6 +72,20 @@ export class EnvironmentVariables {
   @Min(1)
   @IsOptional()
   THROTTLE_LIMIT = 100;
+
+  @IsString()
+  @IsOptional()
+  STORAGE_DRIVER = 'local';
+
+  @IsString()
+  @IsOptional()
+  LOCAL_UPLOAD_DIR = './uploads';
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1024)
+  @IsOptional()
+  MAX_IMAGE_SIZE_BYTES = 5242880;
 
   @IsBooleanString()
   @IsOptional()
@@ -77,6 +107,19 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
       .filter(Boolean)
       .join('; ');
     throw new Error(`Environment validation failed: ${formatted}`);
+  }
+
+  if (
+    validatedConfig.NODE_ENV === NodeEnvironment.Production ||
+    validatedConfig.NODE_ENV === NodeEnvironment.Staging
+  ) {
+    const accessSecret = validatedConfig.JWT_ACCESS_SECRET ?? '';
+    const refreshSecret = validatedConfig.JWT_REFRESH_SECRET ?? '';
+    if (accessSecret.length < 32 || refreshSecret.length < 32) {
+      throw new Error(
+        'JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be at least 32 characters in staging/production',
+      );
+    }
   }
 
   return validatedConfig;

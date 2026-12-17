@@ -34,8 +34,9 @@ Thumbs.db
 .idea/
 
 # Uploads / local dev storage
-uploads/
-storage/
+/uploads/
+/apps/api/uploads/
+/storage/
 
 # Flutter / Dart (Stage D)
 apps/mobile/.dart_tool/

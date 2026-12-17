@@ -1,7 +1,9 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import * as express from 'express';
 import helmet from 'helmet';
+import * as path from 'path';
 
 export function configureApp(app: INestApplication): void {
   const configService = app.get(ConfigService);
@@ -12,11 +14,22 @@ export function configureApp(app: INestApplication): void {
     .map((origin) => origin.trim())
     .filter(Boolean);
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
+
   app.enableCors({
     origin: corsOrigins,
     credentials: true,
   });
+
+  const storageDriver = configService.get<string>('STORAGE_DRIVER', 'local');
+  if (storageDriver === 'local') {
+    const uploadDir = path.resolve(configService.get<string>('LOCAL_UPLOAD_DIR', './uploads'));
+    app.use('/uploads', express.static(uploadDir));
+  }
 
   app.setGlobalPrefix(apiPrefix);
   app.enableShutdownHooks();
