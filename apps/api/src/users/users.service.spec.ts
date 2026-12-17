@@ -2,17 +2,20 @@ import { PrismaService } from '../prisma/prisma.service';
 import { UsersService } from './users.service';
 
 describe('UsersService', () => {
-  it('excludes email, phone, postalCode, and passwordHash from public profile', async () => {
+  it('excludes email, phone, addresses, and passwordHash from public profile', async () => {
     const prisma = {
       user: {
         findFirst: jest.fn().mockResolvedValue({
           id: 'u-1',
-          name: 'Priya Verma',
-          avatarUrl: null,
-          city: 'Jaipur',
-          state: 'Rajasthan',
           emailVerifiedAt: new Date(),
           createdAt: new Date('2026-01-01T00:00:00Z'),
+          profile: {
+            name: 'Priya Verma',
+            bio: 'Physics reader',
+            avatarUrl: null,
+            city: 'Jaipur',
+            state: 'Rajasthan',
+          },
         }),
       },
     } as unknown as PrismaService;
@@ -23,6 +26,7 @@ describe('UsersService', () => {
     expect(profile).toEqual({
       id: 'u-1',
       name: 'Priya Verma',
+      bio: 'Physics reader',
       avatarUrl: null,
       city: 'Jaipur',
       state: 'Rajasthan',

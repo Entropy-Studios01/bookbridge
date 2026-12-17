@@ -73,6 +73,14 @@ export class ExchangesService {
           offeredListingId: offeredListing.id,
           proposerId,
           message: dto.message?.trim() || null,
+          history: {
+            create: {
+              actorId: proposerId,
+              fromStatus: null,
+              toStatus: ExchangeProposalStatus.PENDING,
+              note: dto.message?.trim() || null,
+            },
+          },
         },
       });
 
@@ -92,7 +100,7 @@ export class ExchangesService {
   }
 
   async listForUser(userId: string) {
-    return this.prisma.exchangeProposal.findMany({
+    const proposals = await this.prisma.exchangeProposal.findMany({
       where: {
         OR: [{ proposerId: userId }, { listing: { ownerId: userId } }],
       },
@@ -118,11 +126,24 @@ export class ExchangesService {
           },
         },
         proposer: {
-          select: { id: true, name: true, city: true, state: true },
+          select: {
+            id: true,
+            profile: { select: { name: true, city: true, state: true } },
+          },
         },
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    return proposals.map((p) => ({
+      ...p,
+      proposer: {
+        id: p.proposer.id,
+        name: p.proposer.profile?.name ?? 'Reader',
+        city: p.proposer.profile?.city ?? null,
+        state: p.proposer.profile?.state ?? null,
+      },
+    }));
   }
 
   async updateStatus(proposalId: string, actorId: string, dto: UpdateExchangeProposalStatusDto) {
@@ -146,7 +167,8 @@ export class ExchangesService {
     if (
       proposal.status === ExchangeProposalStatus.DECLINED ||
       proposal.status === ExchangeProposalStatus.CANCELLED ||
-      proposal.status === ExchangeProposalStatus.COMPLETED
+      proposal.status === ExchangeProposalStatus.COMPLETED ||
+      proposal.status === ExchangeProposalStatus.DISPUTED
     ) {
       throw new BadRequestException(`Cannot change status from ${proposal.status}`);
     }
@@ -187,6 +209,13 @@ export class ExchangesService {
           status: nextStatus,
           proposerConfirmed,
           ownerConfirmed,
+          history: {
+            create: {
+              actorId,
+              fromStatus: proposal.status,
+              toStatus: nextStatus,
+            },
+          },
         },
       });
 

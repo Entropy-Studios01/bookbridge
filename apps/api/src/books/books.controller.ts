@@ -24,26 +24,32 @@ import {
   QueryBooksDto,
 } from './dto/books.dto';
 
-@ApiTags('Books')
-@Controller('books')
+@ApiTags('Books & Categories')
+@Controller()
 export class BooksController {
   constructor(private readonly booksService: BooksService) {}
 
-  @Get()
+  @Get('categories')
+  @ApiOperation({ summary: 'List book categories' })
+  listCategories() {
+    return this.booksService.listCategories();
+  }
+
+  @Get('books')
   @ApiOperation({ summary: 'Search and browse books catalog' })
   @ApiOkResponse({ type: PaginatedBooksResponseDto })
   findAll(@Query() query: QueryBooksDto): Promise<PaginatedBooksResponseDto> {
     return this.booksService.findAll(query);
   }
 
-  @Get(':id')
+  @Get('books/:id')
   @ApiOperation({ summary: 'Get book catalog entry by ID' })
   @ApiOkResponse({ type: BookResponseDto })
   findOne(@Param('id', ParseUUIDPipe) id: string): Promise<BookResponseDto> {
     return this.booksService.findOne(id);
   }
 
-  @Post()
+  @Post('books')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Create a manual book catalog entry' })

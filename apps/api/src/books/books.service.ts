@@ -45,6 +45,12 @@ export function normalizeAndValidateIsbn(raw?: string): string | null {
 export class BooksService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async listCategories() {
+    return this.prisma.bookCategory.findMany({
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    });
+  }
+
   async findAll(query: QueryBooksDto): Promise<PaginatedBooksResponseDto> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;

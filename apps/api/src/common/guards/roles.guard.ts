@@ -21,7 +21,16 @@ export class RolesGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<{ user?: AuthenticatedUser }>();
     const user = request.user;
 
-    if (!user || !requiredRoles.includes(user.role)) {
+    if (!user) {
+      throw new ForbiddenException('Insufficient permissions for this resource');
+    }
+
+    if (user.roles.includes(UserRole.SUPER_ADMIN)) {
+      return true;
+    }
+
+    const hasRequiredRole = requiredRoles.some((role) => user.roles.includes(role));
+    if (!hasRequiredRole) {
       throw new ForbiddenException('Insufficient permissions for this resource');
     }
 

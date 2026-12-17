@@ -20,13 +20,13 @@ import { ModerateListingDto, ModerateReportDto, ModerateUserDto } from './dto/ad
 @ApiTags('Admin & Moderation')
 @ApiBearerAuth('access-token')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.ADMIN, UserRole.MODERATOR)
+@Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
 @Controller('admin')
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
   @Get('overview')
-  @ApiOperation({ summary: 'Platform overview counts for admin/moderator dashboard' })
+  @ApiOperation({ summary: 'Platform overview counts for admin dashboard' })
   getOverview() {
     return this.adminService.getOverview();
   }
@@ -58,8 +58,8 @@ export class AdminController {
   }
 
   @Patch('users/:id/status')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Suspend or activate user account (ADMIN only)' })
+  @Roles(UserRole.SUPER_ADMIN)
+  @ApiOperation({ summary: 'Suspend or activate user account (SUPER_ADMIN only)' })
   moderateUser(
     @CurrentUser('id') adminId: string,
     @Param('id', ParseUUIDPipe) id: string,

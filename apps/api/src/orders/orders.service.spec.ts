@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { ListingStatus, ListingType, OrderRequestStatus, RequestType } from '@prisma/client';
+import { ListingStatus, ListingType, OrderStatus, OrderType } from '@prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { OrdersService } from './orders.service';
@@ -8,12 +8,8 @@ describe('OrdersService', () => {
   let service: OrdersService;
   let prisma: {
     listing: { findFirst: jest.Mock; update: jest.Mock };
-    orderRequest: {
-      findFirst: jest.Mock;
-      findUnique: jest.Mock;
-      create: jest.Mock;
-      update: jest.Mock;
-    };
+    order: { findFirst: jest.Mock; findUnique: jest.Mock; create: jest.Mock; update: jest.Mock };
+    donationRequest: { updateMany: jest.Mock };
     $transaction: jest.Mock;
   };
   let notifications: { createWithClient: jest.Mock };
@@ -21,12 +17,13 @@ describe('OrdersService', () => {
   beforeEach(() => {
     prisma = {
       listing: { findFirst: jest.fn(), update: jest.fn() },
-      orderRequest: {
+      order: {
         findFirst: jest.fn(),
         findUnique: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
       },
+      donationRequest: { updateMany: jest.fn() },
       $transaction: jest.fn(async (cb: (tx: typeof prisma) => unknown) => cb(prisma)),
     };
     notifications = { createWithClient: jest.fn().mockResolvedValue(undefined) };
@@ -48,35 +45,35 @@ describe('OrdersService', () => {
     await expect(service.createRequest('l-1', 'u-1', {})).rejects.toThrow(BadRequestException);
   });
 
-  it('prevents requester from accepting their own order', async () => {
-    prisma.orderRequest.findUnique.mockResolvedValue({
+  it('prevents buyer from accepting their own order', async () => {
+    prisma.order.findUnique.mockResolvedValue({
       id: 'o-1',
       listingId: 'l-1',
-      ownerId: 'owner-1',
-      requesterId: 'buyer-2',
-      requestType: RequestType.PURCHASE,
-      status: OrderRequestStatus.REQUESTED,
+      sellerId: 'owner-1',
+      buyerId: 'buyer-2',
+      orderType: OrderType.PURCHASE,
+      status: OrderStatus.REQUESTED,
       listing: { id: 'l-1', title: 'Algorithms' },
     });
 
     await expect(
-      service.updateStatus('o-1', 'buyer-2', { status: OrderRequestStatus.ACCEPTED }),
+      service.updateStatus('o-1', 'buyer-2', { status: OrderStatus.ACCEPTED }),
     ).rejects.toThrow(ForbiddenException);
   });
 
   it('rejects invalid state transition REQUESTED -> COMPLETED', async () => {
-    prisma.orderRequest.findUnique.mockResolvedValue({
+    prisma.order.findUnique.mockResolvedValue({
       id: 'o-1',
       listingId: 'l-1',
-      ownerId: 'owner-1',
-      requesterId: 'buyer-2',
-      requestType: RequestType.PURCHASE,
-      status: OrderRequestStatus.REQUESTED,
+      sellerId: 'owner-1',
+      buyerId: 'buyer-2',
+      orderType: OrderType.PURCHASE,
+      status: OrderStatus.REQUESTED,
       listing: { id: 'l-1', title: 'Algorithms' },
     });
 
     await expect(
-      service.updateStatus('o-1', 'owner-1', { status: OrderRequestStatus.COMPLETED }),
+      service.updateStatus('o-1', 'owner-1', { status: OrderStatus.COMPLETED }),
     ).rejects.toThrow(BadRequestException);
   });
 });

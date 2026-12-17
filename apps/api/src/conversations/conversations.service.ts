@@ -34,12 +34,15 @@ export class ConversationsService {
       throw new BadRequestException('You cannot start a conversation on your own listing');
     }
 
-    const existing = await this.prisma.conversation.findUnique({
+    await this.assertNotBlocked(userId, listing.ownerId);
+
+    const existing = await this.prisma.conversation.findFirst({
       where: {
-        listingId_buyerOrRequesterId: {
-          listingId: listing.id,
-          buyerOrRequesterId: userId,
-        },
+        listingId: listing.id,
+        AND: [
+          { participants: { some: { userId } } },
+          { participants: { some: { userId: listing.ownerId } } },
+        ],
       },
     });
 
@@ -50,29 +53,69 @@ export class ConversationsService {
     return this.prisma.conversation.create({
       data: {
         listingId: listing.id,
-        buyerOrRequesterId: userId,
-        ownerId: listing.ownerId,
+        participants: {
+          create: [{ userId }, { userId: listing.ownerId }],
+        },
       },
     });
   }
 
   async listMine(userId: string) {
-    return this.prisma.conversation.findMany({
+    const rows = await this.prisma.conversation.findMany({
       where: {
-        OR: [{ buyerOrRequesterId: userId }, { ownerId: userId }],
+        participants: { some: { userId } },
       },
       include: {
         listing: {
-          select: { id: true, title: true, listingType: true, priceInr: true, status: true },
+          select: {
+            id: true,
+            title: true,
+            listingType: true,
+            priceInr: true,
+            status: true,
+            ownerId: true,
+          },
         },
-        buyerOrRequester: { select: { id: true, name: true, avatarUrl: true } },
-        owner: { select: { id: true, name: true, avatarUrl: true } },
+        participants: {
+          include: {
+            user: {
+              select: {
+                id: true,
+                profile: { select: { name: true, avatarUrl: true } },
+              },
+            },
+          },
+        },
         messages: {
           orderBy: { createdAt: 'desc' },
           take: 1,
         },
       },
       orderBy: { updatedAt: 'desc' },
+    });
+
+    return rows.map((conv) => {
+      const ownerPart = conv.participants.find((p) => p.userId === conv.listing.ownerId);
+      const buyerPart = conv.participants.find((p) => p.userId !== conv.listing.ownerId);
+      return {
+        id: conv.id,
+        listingId: conv.listingId,
+        buyerOrRequesterId: buyerPart?.userId ?? '',
+        ownerId: conv.listing.ownerId,
+        updatedAt: conv.updatedAt,
+        listing: conv.listing,
+        buyerOrRequester: {
+          id: buyerPart?.userId ?? '',
+          name: buyerPart?.user.profile?.name ?? 'Reader',
+          avatarUrl: buyerPart?.user.profile?.avatarUrl ?? null,
+        },
+        owner: {
+          id: ownerPart?.userId ?? conv.listing.ownerId,
+          name: ownerPart?.user.profile?.name ?? 'Owner',
+          avatarUrl: ownerPart?.user.profile?.avatarUrl ?? null,
+        },
+        messages: conv.messages,
+      };
     });
   }
 
@@ -81,6 +124,7 @@ export class ConversationsService {
 
     return this.prisma.message.findMany({
       where: { conversationId },
+      include: { attachments: true },
       orderBy: { createdAt: 'asc' },
       take: 100,
     });
@@ -88,8 +132,11 @@ export class ConversationsService {
 
   async sendMessage(conversationId: string, userId: string, dto: SendMessageDto) {
     const conversation = await this.assertParticipant(conversationId, userId);
-    const recipientId =
-      conversation.ownerId === userId ? conversation.buyerOrRequesterId : conversation.ownerId;
+    const otherParticipants = conversation.participants.filter((p) => p.userId !== userId);
+
+    for (const participant of otherParticipants) {
+      await this.assertNotBlocked(userId, participant.userId);
+    }
 
     return this.prisma.$transaction(async (tx) => {
       const message = await tx.message.create({
@@ -105,14 +152,16 @@ export class ConversationsService {
         data: { updatedAt: new Date() },
       });
 
-      await this.notificationsService.createWithClient(tx, {
-        userId: recipientId,
-        type: NotificationType.NEW_MESSAGE,
-        payload: {
-          conversationId,
-          listingId: conversation.listingId,
-        },
-      });
+      for (const participant of otherParticipants) {
+        await this.notificationsService.createWithClient(tx, {
+          userId: participant.userId,
+          type: NotificationType.NEW_MESSAGE,
+          payload: {
+            conversationId,
+            listingId: conversation.listingId,
+          },
+        });
+      }
 
       return message;
     });
@@ -121,16 +170,34 @@ export class ConversationsService {
   private async assertParticipant(conversationId: string, userId: string) {
     const conversation = await this.prisma.conversation.findUnique({
       where: { id: conversationId },
+      include: { participants: true },
     });
 
     if (!conversation) {
       throw new NotFoundException('Conversation not found');
     }
 
-    if (conversation.buyerOrRequesterId !== userId && conversation.ownerId !== userId) {
+    const isParticipant = conversation.participants.some((p) => p.userId === userId);
+    if (!isParticipant) {
       throw new ForbiddenException('You are not a participant in this conversation');
     }
 
     return conversation;
+  }
+
+  private async assertNotBlocked(userA: string, userB: string): Promise<void> {
+    const block = await this.prisma.blockedUser.findFirst({
+      where: {
+        OR: [
+          { blockerId: userA, blockedId: userB },
+          { blockerId: userB, blockedId: userA },
+        ],
+      },
+      select: { id: true },
+    });
+
+    if (block) {
+      throw new ForbiddenException('Messaging is blocked between these users');
+    }
   }
 }

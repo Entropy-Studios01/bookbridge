@@ -69,7 +69,7 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
       if (mounted) {
         setState(() {
           _notice = err.toString().contains('500')
-              ? 'API server is live; listings require Supabase PostgreSQL credentials to query.'
+              ? 'API server is live; listings require PostgreSQL connectivity.'
               : err.toString();
         });
       }

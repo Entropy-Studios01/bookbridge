@@ -1,0 +1,66 @@
+import { PrismaClient } from '@prisma/client';
+
+const prisma = new PrismaClient();
+
+const DEFAULT_CATEGORIES = [
+  {
+    slug: 'engineering',
+    name: 'Engineering & Tech',
+    description: 'B.Tech, GATE, computer science, and core engineering textbooks',
+    sortOrder: 1,
+  },
+  {
+    slug: 'competitive-exams',
+    name: 'Competitive Exams',
+    description: 'UPSC, JEE, NEET, SSC, Banking, and state entrance preparation',
+    sortOrder: 2,
+  },
+  {
+    slug: 'school-textbooks',
+    name: 'School Textbooks',
+    description: 'CBSE, ICSE, NCERT, and State Board books for classes 1 to 12',
+    sortOrder: 3,
+  },
+  {
+    slug: 'medical-science',
+    name: 'Medical & Life Sciences',
+    description: 'MBBS, Nursing, Pharmacy, and pure sciences',
+    sortOrder: 4,
+  },
+  {
+    slug: 'commerce-management',
+    name: 'Commerce & Management',
+    description: 'CA, B.Com, MBA, Economics, and Finance',
+    sortOrder: 5,
+  },
+  {
+    slug: 'literature-fiction',
+    name: 'Literature & Non-Fiction',
+    description: 'Indian writing, world classics, biographies, and general reading',
+    sortOrder: 6,
+  },
+];
+
+async function main() {
+  for (const cat of DEFAULT_CATEGORIES) {
+    await prisma.bookCategory.upsert({
+      where: { slug: cat.slug },
+      update: {
+        name: cat.name,
+        description: cat.description,
+        sortOrder: cat.sortOrder,
+      },
+      create: cat,
+    });
+  }
+  console.log(`Seeded ${DEFAULT_CATEGORIES.length} book categories.`);
+}
+
+main()
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });

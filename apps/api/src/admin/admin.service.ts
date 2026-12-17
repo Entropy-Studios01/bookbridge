@@ -13,7 +13,7 @@ export class AdminService {
         this.prisma.user.count({ where: { deletedAt: null, status: UserStatus.ACTIVE } }),
         this.prisma.listing.count({ where: { deletedAt: null, status: ListingStatus.AVAILABLE } }),
         this.prisma.report.count({ where: { status: ReportStatus.OPEN } }),
-        this.prisma.orderRequest.count(),
+        this.prisma.order.count(),
       ]);
 
     return {
@@ -24,15 +24,30 @@ export class AdminService {
     };
   }
 
-  listReports(status?: ReportStatus) {
-    return this.prisma.report.findMany({
+  async listReports(status?: ReportStatus) {
+    const rows = await this.prisma.report.findMany({
       where: status ? { status } : undefined,
       include: {
-        reporter: { select: { id: true, name: true, email: true } },
+        reporter: {
+          select: {
+            id: true,
+            email: true,
+            profile: { select: { name: true } },
+          },
+        },
       },
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
+
+    return rows.map((r) => ({
+      ...r,
+      reporter: {
+        id: r.reporter.id,
+        email: r.reporter.email,
+        name: r.reporter.profile?.name ?? 'Reader',
+      },
+    }));
   }
 
   async moderateReport(adminId: string, reportId: string, dto: ModerateReportDto) {
@@ -104,7 +119,7 @@ export class AdminService {
       const updated = await tx.user.update({
         where: { id: userId },
         data: { status: dto.status },
-        select: { id: true, name: true, email: true, role: true, status: true },
+        select: { id: true, email: true, roles: true, status: true },
       });
 
       await tx.adminAuditLog.create({
@@ -121,13 +136,28 @@ export class AdminService {
     });
   }
 
-  listAuditLogs() {
-    return this.prisma.adminAuditLog.findMany({
+  async listAuditLogs() {
+    const rows = await this.prisma.adminAuditLog.findMany({
       include: {
-        admin: { select: { id: true, name: true, role: true } },
+        admin: {
+          select: {
+            id: true,
+            roles: true,
+            profile: { select: { name: true } },
+          },
+        },
       },
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
+
+    return rows.map((row) => ({
+      ...row,
+      admin: {
+        id: row.admin.id,
+        name: row.admin.profile?.name ?? 'Admin',
+        roles: row.admin.roles,
+      },
+    }));
   }
 }

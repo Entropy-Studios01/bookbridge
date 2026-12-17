@@ -122,8 +122,8 @@ export class AuthUserSummaryDto {
   @ApiProperty()
   email!: string;
 
-  @ApiProperty({ enum: UserRole })
-  role!: UserRole;
+  @ApiProperty({ enum: UserRole, isArray: true })
+  roles!: UserRole[];
 
   @ApiProperty()
   preferredLanguage!: string;

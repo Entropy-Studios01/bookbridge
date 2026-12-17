@@ -15,7 +15,7 @@ export interface JwtRuntimeSecrets {
 export interface AccessTokenPayload {
   sub: string;
   email: string;
-  role: UserRole;
+  roles: UserRole[];
   type: 'access';
 }
 
@@ -46,7 +46,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       select: {
         id: true,
         email: true,
-        role: true,
+        roles: true,
       },
     });
 

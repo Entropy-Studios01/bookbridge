@@ -39,7 +39,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (mounted) {
         setState(() {
           _listingsNote = err.toString().contains('500')
-              ? 'API server is running; live listings will load once Supabase PostgreSQL is connected.'
+              ? 'API server is running; live listings will load once PostgreSQL is connected.'
               : err.toString();
         });
       }

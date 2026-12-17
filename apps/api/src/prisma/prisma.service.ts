@@ -8,7 +8,12 @@ export interface DatabaseHealthResult {
   reason?: string;
 }
 
-const PLACEHOLDER_TOKENS = ['PROJECT_REF', 'YOUR_DB_PASSWORD', 'USER:PASSWORD@HOST'];
+const PLACEHOLDER_TOKENS = [
+  'PROJECT_REF',
+  'YOUR_DB_PASSWORD',
+  'CHANGE_ME_LOCAL_PASSWORD',
+  'USER:PASSWORD@HOST',
+];
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {

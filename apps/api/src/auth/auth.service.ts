@@ -7,8 +7,8 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { Prisma, UserRole, UserStatus, VerificationTokenType } from '@prisma/client';
-import * as bcrypt from 'bcryptjs';
+import { Prisma, UserRole, UserStatus } from '@prisma/client';
+import * as argon2 from 'argon2';
 import { createHash, randomInt, randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -38,9 +38,15 @@ interface RefreshTokenPayload {
   type: 'refresh';
 }
 
-const BCRYPT_ROUNDS = 12;
 const VERIFICATION_TTL_MS = 15 * 60 * 1000;
 const REFRESH_TTL_FALLBACK_DAYS = 7;
+
+const ARGON2_OPTIONS = {
+  type: argon2.argon2id,
+  memoryCost: 19456,
+  timeCost: 2,
+  parallelism: 1,
+} as const;
 
 @Injectable()
 export class AuthService {
@@ -61,39 +67,72 @@ export class AuthService {
       where: {
         OR: [{ email }, ...(phone ? [{ phone }] : [])],
       },
-      select: { id: true, email: true },
+      select: { id: true },
     });
 
     if (existing) {
       throw new ConflictException('An account with this email or phone already exists');
     }
 
-    const passwordHash = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
+    const passwordHash = await argon2.hash(dto.password, ARGON2_OPTIONS);
+    const name = dto.name.trim();
+    const preferredLanguage = dto.preferredLanguage?.trim() || 'en';
 
-    const user = await this.prisma.user.create({
-      data: {
-        name: dto.name.trim(),
-        email,
-        phone,
-        passwordHash,
-        preferredLanguage: dto.preferredLanguage?.trim() || 'en',
-        city: dto.city?.trim() || null,
-        state: dto.state?.trim() || null,
-      },
+    const { user, code } = await this.prisma.$transaction(async (tx) => {
+      const createdUser = await tx.user.create({
+        data: {
+          email,
+          phone,
+          passwordHash,
+          roles: [UserRole.BUYER, UserRole.SELLER, UserRole.DONOR, UserRole.RECEIVER],
+          profile: {
+            create: {
+              name,
+              city: dto.city?.trim() || null,
+              state: dto.state?.trim() || null,
+            },
+          },
+          preference: {
+            create: {
+              preferredLanguage,
+            },
+          },
+          wishlist: {
+            create: {},
+          },
+        },
+        include: {
+          profile: true,
+          preference: true,
+        },
+      });
+
+      const verificationCode = randomInt(100000, 1000000).toString();
+      await tx.verificationToken.create({
+        data: {
+          userId: createdUser.id,
+          tokenHash: this.hashToken(`${email}:${verificationCode}`),
+          expiresAt: new Date(Date.now() + VERIFICATION_TTL_MS),
+        },
+      });
+
+      return { user: createdUser, code: verificationCode };
     });
 
-    const code = await this.createVerificationToken(
-      user.id,
-      email,
-      VerificationTokenType.EMAIL_VERIFY,
-    );
     await this.verificationAdapter.sendEmailVerification({
       email: user.email,
-      name: user.name,
+      name: user.profile?.name ?? name,
       code,
     });
 
-    return this.issueTokenPair(user);
+    return this.issueTokenPair({
+      id: user.id,
+      name: user.profile?.name ?? name,
+      email: user.email,
+      roles: user.roles,
+      preferredLanguage: user.preference?.preferredLanguage ?? preferredLanguage,
+      emailVerifiedAt: user.emailVerifiedAt,
+    });
   }
 
   async login(dto: LoginDto): Promise<AuthResponseDto> {
@@ -101,18 +140,26 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({
       where: { email },
+      include: { profile: true, preference: true },
     });
 
     if (!user || user.deletedAt !== null || user.status !== UserStatus.ACTIVE) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    const passwordMatches = await bcrypt.compare(dto.password, user.passwordHash);
+    const passwordMatches = await argon2.verify(user.passwordHash, dto.password).catch(() => false);
     if (!passwordMatches) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    return this.issueTokenPair(user);
+    return this.issueTokenPair({
+      id: user.id,
+      name: user.profile?.name ?? 'Reader',
+      email: user.email,
+      roles: user.roles,
+      preferredLanguage: user.preference?.preferredLanguage ?? 'en',
+      emailVerifiedAt: user.emailVerifiedAt,
+    });
   }
 
   async refresh(refreshToken: string): Promise<AuthResponseDto> {
@@ -162,13 +209,26 @@ export class AuthService {
           status: UserStatus.ACTIVE,
           deletedAt: null,
         },
+        include: { profile: true, preference: true },
       });
 
       if (!user) {
         throw new UnauthorizedException('Account is inactive or no longer exists');
       }
 
-      return this.issueTokenPairWithClient(tx, user, storedToken.familyId, storedToken.id);
+      return this.issueTokenPairWithClient(
+        tx,
+        {
+          id: user.id,
+          name: user.profile?.name ?? 'Reader',
+          email: user.email,
+          roles: user.roles,
+          preferredLanguage: user.preference?.preferredLanguage ?? 'en',
+          emailVerifiedAt: user.emailVerifiedAt,
+        },
+        storedToken.familyId,
+        storedToken.id,
+      );
     });
   }
 
@@ -190,6 +250,7 @@ export class AuthService {
   async requestVerification(userId: string): Promise<MessageResponseDto> {
     const user = await this.prisma.user.findFirst({
       where: { id: userId, status: UserStatus.ACTIVE, deletedAt: null },
+      include: { profile: true },
     });
 
     if (!user) {
@@ -200,14 +261,18 @@ export class AuthService {
       return { message: 'Email is already verified' };
     }
 
-    const code = await this.createVerificationToken(
-      user.id,
-      user.email,
-      VerificationTokenType.EMAIL_VERIFY,
-    );
+    const code = randomInt(100000, 1000000).toString();
+    await this.prisma.verificationToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: this.hashToken(`${user.email}:${code}`),
+        expiresAt: new Date(Date.now() + VERIFICATION_TTL_MS),
+      },
+    });
+
     await this.verificationAdapter.sendEmailVerification({
       email: user.email,
-      name: user.name,
+      name: user.profile?.name ?? 'Reader',
       code,
     });
 
@@ -230,7 +295,6 @@ export class AuthService {
       const token = await tx.verificationToken.findFirst({
         where: {
           userId: user.id,
-          type: VerificationTokenType.EMAIL_VERIFY,
           tokenHash,
           usedAt: null,
           expiresAt: { gt: new Date() },
@@ -259,17 +323,22 @@ export class AuthService {
     const email = dto.email.trim().toLowerCase();
     const user = await this.prisma.user.findFirst({
       where: { email, status: UserStatus.ACTIVE, deletedAt: null },
+      include: { profile: true },
     });
 
     if (user) {
-      const code = await this.createVerificationToken(
-        user.id,
-        email,
-        VerificationTokenType.PASSWORD_RESET,
-      );
+      const code = randomInt(100000, 1000000).toString();
+      await this.prisma.passwordResetToken.create({
+        data: {
+          userId: user.id,
+          tokenHash: this.hashToken(`${email}:${code}`),
+          expiresAt: new Date(Date.now() + VERIFICATION_TTL_MS),
+        },
+      });
+
       await this.verificationAdapter.sendPasswordReset({
         email: user.email,
-        name: user.name,
+        name: user.profile?.name ?? 'Reader',
         code,
       });
     }
@@ -291,13 +360,12 @@ export class AuthService {
     }
 
     const tokenHash = this.hashToken(`${email}:${dto.code}`);
-    const newPasswordHash = await bcrypt.hash(dto.newPassword, BCRYPT_ROUNDS);
+    const newPasswordHash = await argon2.hash(dto.newPassword, ARGON2_OPTIONS);
 
     await this.prisma.$transaction(async (tx) => {
-      const token = await tx.verificationToken.findFirst({
+      const token = await tx.passwordResetToken.findFirst({
         where: {
           userId: user.id,
-          type: VerificationTokenType.PASSWORD_RESET,
           tokenHash,
           usedAt: null,
           expiresAt: { gt: new Date() },
@@ -308,7 +376,7 @@ export class AuthService {
         throw new BadRequestException('Invalid or expired password reset code');
       }
 
-      await tx.verificationToken.update({
+      await tx.passwordResetToken.update({
         where: { id: token.id },
         data: { usedAt: new Date() },
       });
@@ -331,7 +399,7 @@ export class AuthService {
     id: string;
     name: string;
     email: string;
-    role: UserRole;
+    roles: UserRole[];
     preferredLanguage: string;
     emailVerifiedAt: Date | null;
   }): Promise<AuthResponseDto> {
@@ -344,7 +412,7 @@ export class AuthService {
       id: string;
       name: string;
       email: string;
-      role: UserRole;
+      roles: UserRole[];
       preferredLanguage: string;
       emailVerifiedAt: Date | null;
     },
@@ -354,7 +422,7 @@ export class AuthService {
     const accessPayload: AccessTokenPayload = {
       sub: user.id,
       email: user.email,
-      role: user.role,
+      roles: user.roles,
       type: 'access',
     };
 
@@ -403,7 +471,7 @@ export class AuthService {
       id: user.id,
       name: user.name,
       email: user.email,
-      role: user.role,
+      roles: user.roles,
       preferredLanguage: user.preferredLanguage,
       emailVerified: Boolean(user.emailVerifiedAt),
     };
@@ -413,26 +481,6 @@ export class AuthService {
       refreshToken,
       user: userSummary,
     };
-  }
-
-  private async createVerificationToken(
-    userId: string,
-    email: string,
-    type: VerificationTokenType,
-  ): Promise<string> {
-    const code = randomInt(100000, 1000000).toString();
-    const tokenHash = this.hashToken(`${email}:${code}`);
-
-    await this.prisma.verificationToken.create({
-      data: {
-        userId,
-        type,
-        tokenHash,
-        expiresAt: new Date(Date.now() + VERIFICATION_TTL_MS),
-      },
-    });
-
-    return code;
   }
 
   private hashToken(value: string): string {

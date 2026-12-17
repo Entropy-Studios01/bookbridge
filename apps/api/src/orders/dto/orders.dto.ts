@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { FulfilmentMethod, OrderRequestStatus } from '@prisma/client';
-import { IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
+import { FulfilmentMethod, OrderStatus } from '@prisma/client';
+import { IsEnum, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class CreateOrderRequestDto {
   @ApiPropertyOptional({ enum: FulfilmentMethod, default: FulfilmentMethod.PICKUP })
@@ -13,10 +14,23 @@ export class CreateOrderRequestDto {
   @IsString()
   @MaxLength(1000)
   note?: string;
+
+  @ApiPropertyOptional({ description: 'Optional offered price for negotiable SALE listings' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offeredPriceInr?: number;
 }
 
 export class UpdateOrderRequestStatusDto {
-  @ApiProperty({ enum: OrderRequestStatus })
-  @IsEnum(OrderRequestStatus)
-  status!: OrderRequestStatus;
+  @ApiProperty({ enum: OrderStatus })
+  @IsEnum(OrderStatus)
+  status!: OrderStatus;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
 }

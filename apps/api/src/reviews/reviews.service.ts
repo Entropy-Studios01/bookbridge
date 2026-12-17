@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { NotificationType, OrderRequestStatus } from '@prisma/client';
+import { NotificationType, OrderStatus } from '@prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateReviewDto } from './dto/reviews.dto';
@@ -18,29 +18,29 @@ export class ReviewsService {
   ) {}
 
   async create(reviewerId: string, dto: CreateReviewDto) {
-    const order = await this.prisma.orderRequest.findUnique({
+    const order = await this.prisma.order.findUnique({
       where: { id: dto.orderRequestId },
     });
 
     if (!order) {
-      throw new NotFoundException('Order/request not found');
+      throw new NotFoundException('Order not found');
     }
 
-    if (order.requesterId !== reviewerId && order.ownerId !== reviewerId) {
+    if (order.buyerId !== reviewerId && order.sellerId !== reviewerId) {
       throw new ForbiddenException('You can only review interactions you participated in');
     }
 
-    if (order.status !== OrderRequestStatus.COMPLETED) {
+    if (order.status !== OrderStatus.COMPLETED) {
       throw new BadRequestException('Reviews can only be submitted after interaction completion');
     }
 
-    const reviewedUserId = order.requesterId === reviewerId ? order.ownerId : order.requesterId;
+    const reviewedUserId = order.buyerId === reviewerId ? order.sellerId : order.buyerId;
 
     const existing = await this.prisma.review.findUnique({
       where: {
-        reviewerId_orderRequestId: {
+        reviewerId_orderId: {
           reviewerId,
-          orderRequestId: order.id,
+          orderId: order.id,
         },
       },
     });
@@ -54,7 +54,7 @@ export class ReviewsService {
         data: {
           reviewerId,
           reviewedUserId,
-          orderRequestId: order.id,
+          orderId: order.id,
           rating: dto.rating,
           comment: dto.comment?.trim() || null,
         },
@@ -78,7 +78,12 @@ export class ReviewsService {
       this.prisma.review.findMany({
         where: { reviewedUserId: userId },
         include: {
-          reviewer: { select: { id: true, name: true, avatarUrl: true } },
+          reviewer: {
+            select: {
+              id: true,
+              profile: { select: { name: true, avatarUrl: true } },
+            },
+          },
         },
         orderBy: { createdAt: 'desc' },
         take: 50,
@@ -93,7 +98,17 @@ export class ReviewsService {
     return {
       averageRating: aggregate._avg.rating ? Number(aggregate._avg.rating.toFixed(2)) : null,
       totalReviews: aggregate._count.rating,
-      items: reviews,
+      items: reviews.map((r) => ({
+        id: r.id,
+        rating: r.rating,
+        comment: r.comment,
+        createdAt: r.createdAt,
+        reviewer: {
+          id: r.reviewer.id,
+          name: r.reviewer.profile?.name ?? 'Reader',
+          avatarUrl: r.reviewer.profile?.avatarUrl ?? null,
+        },
+      })),
     };
   }
 }

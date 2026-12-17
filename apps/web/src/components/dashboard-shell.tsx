@@ -97,7 +97,7 @@ export function DashboardShell({
                 );
               })}
 
-              {user.role === 'ADMIN' || user.role === 'MODERATOR' ? (
+              {user.roles.includes('ADMIN') || user.roles.includes('SUPER_ADMIN') ? (
                 <Link
                   href="/admin"
                   className="inline-flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-amberwarm-600 hover:bg-amberwarm-100/60"

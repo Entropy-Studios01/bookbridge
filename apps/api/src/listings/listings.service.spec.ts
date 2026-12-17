@@ -16,6 +16,7 @@ describe('ListingsService', () => {
     };
     book: { findUnique: jest.Mock };
     listingImage: { create: jest.Mock; findFirst: jest.Mock; delete: jest.Mock };
+    listingView: { create: jest.Mock };
     $transaction: jest.Mock;
   };
   let storageAdapter: jest.Mocked<StorageAdapter>;
@@ -31,6 +32,7 @@ describe('ListingsService', () => {
       },
       book: { findUnique: jest.fn() },
       listingImage: { create: jest.fn(), findFirst: jest.fn(), delete: jest.fn() },
+      listingView: { create: jest.fn().mockResolvedValue({}) },
       $transaction: jest.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
     };
 
@@ -85,7 +87,7 @@ describe('ListingsService', () => {
     await expect(
       service.update(
         'listing-1',
-        { id: 'attacker-2', email: 'a@b.com', role: UserRole.USER },
+        { id: 'attacker-2', email: 'a@b.com', roles: [UserRole.BUYER, UserRole.SELLER] },
         { title: 'Hacked Title' },
       ),
     ).rejects.toThrow(ForbiddenException);

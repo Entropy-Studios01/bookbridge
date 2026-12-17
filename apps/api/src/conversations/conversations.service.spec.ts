@@ -10,8 +10,7 @@ describe('ConversationsService', () => {
         findUnique: jest.fn().mockResolvedValue({
           id: 'conv-1',
           listingId: 'l-1',
-          buyerOrRequesterId: 'buyer-1',
-          ownerId: 'owner-2',
+          participants: [{ userId: 'buyer-1' }, { userId: 'owner-2' }],
         }),
       },
     } as unknown as PrismaService;

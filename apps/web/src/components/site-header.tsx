@@ -100,7 +100,7 @@ export function SiteHeader() {
                 <LayoutDashboard className="h-4 w-4" />
                 <span>{user.name.split(' ')[0]}</span>
               </Link>
-              {user.role === 'ADMIN' || user.role === 'MODERATOR' ? (
+              {user.roles.includes('ADMIN') || user.roles.includes('SUPER_ADMIN') ? (
                 <Link
                   href="/admin"
                   aria-label="Admin Dashboard"

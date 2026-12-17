@@ -137,15 +137,24 @@ export function RequestsBoard({ mode }: { mode: 'PURCHASE' | 'DONATION' }) {
                       </>
                     ) : null}
                     {req.status === 'ACCEPTED' || req.status === 'CONFIRMED' ? (
-                      <button
-                        type="button"
-                        onClick={() => void transition(req.id, 'READY_FOR_PICKUP_OR_SHIPPED')}
-                        className="bookbridge-btn-primary py-1.5 text-xs"
-                      >
-                        Mark Ready / Shipped
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void transition(req.id, 'READY_FOR_PICKUP')}
+                          className="bookbridge-btn-primary py-1.5 text-xs"
+                        >
+                          Ready for Pickup
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void transition(req.id, 'SHIPPED')}
+                          className="bookbridge-btn-secondary py-1.5 text-xs"
+                        >
+                          Mark Shipped
+                        </button>
+                      </>
                     ) : null}
-                    {req.status === 'READY_FOR_PICKUP_OR_SHIPPED' ? (
+                    {req.status === 'READY_FOR_PICKUP' || req.status === 'SHIPPED' ? (
                       <button
                         type="button"
                         onClick={() => void transition(req.id, 'COMPLETED')}
@@ -206,7 +215,7 @@ export function RequestsBoard({ mode }: { mode: 'PURCHASE' | 'DONATION' }) {
                       Cancel
                     </button>
                   ) : null}
-                  {req.status === 'READY_FOR_PICKUP_OR_SHIPPED' ? (
+                  {req.status === 'READY_FOR_PICKUP' || req.status === 'SHIPPED' ? (
                     <button
                       type="button"
                       onClick={() => void transition(req.id, 'COMPLETED')}

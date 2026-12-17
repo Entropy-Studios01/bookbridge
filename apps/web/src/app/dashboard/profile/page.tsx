@@ -15,11 +15,11 @@ function ProfileForm({
   onSaved: () => Promise<void>;
 }) {
   const [name, setName] = useState(user.name);
+  const [bio, setBio] = useState(user.bio ?? '');
   const [preferredLanguage, setPreferredLanguage] = useState(user.preferredLanguage);
   const [interests, setInterests] = useState(user.interests.join(', '));
   const [city, setCity] = useState(user.city ?? '');
   const [stateName, setStateName] = useState(user.state ?? '');
-  const [postalCode, setPostalCode] = useState(user.postalCode ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -32,6 +32,7 @@ function ProfileForm({
     try {
       await bookbridgeApi.updateMyProfile({
         name,
+        bio,
         preferredLanguage,
         interests: interests
           .split(',')
@@ -39,7 +40,6 @@ function ProfileForm({
           .filter(Boolean),
         city,
         state: stateName,
-        postalCode,
       });
       await onSaved();
       setSuccess('Profile preferences saved.');
@@ -86,13 +86,12 @@ function ProfileForm({
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-ink-700">
-            Postal Code (private)
-          </label>
+          <label className="mb-1 block text-xs font-medium text-ink-700">Bio (public)</label>
           <input
             type="text"
-            value={postalCode}
-            onChange={(e) => setPostalCode(e.target.value)}
+            value={bio}
+            onChange={(e) => setBio(e.target.value)}
+            placeholder="Student, reader, or book collector..."
             className="bookbridge-input"
           />
         </div>

@@ -8,35 +8,31 @@ import {
   ListingStatus,
   ListingType,
   NotificationType,
-  OrderRequestStatus,
-  RequestType,
+  OrderStatus,
+  OrderType,
 } from '@prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateOrderRequestDto, UpdateOrderRequestStatusDto } from './dto/orders.dto';
 
-const ALLOWED_TRANSITIONS: Record<OrderRequestStatus, OrderRequestStatus[]> = {
-  [OrderRequestStatus.REQUESTED]: [OrderRequestStatus.ACCEPTED, OrderRequestStatus.CANCELLED],
-  [OrderRequestStatus.ACCEPTED]: [
-    OrderRequestStatus.CONFIRMED,
-    OrderRequestStatus.READY_FOR_PICKUP_OR_SHIPPED,
-    OrderRequestStatus.CANCELLED,
+const ALLOWED_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  [OrderStatus.REQUESTED]: [OrderStatus.ACCEPTED, OrderStatus.CANCELLED],
+  [OrderStatus.ACCEPTED]: [
+    OrderStatus.CONFIRMED,
+    OrderStatus.READY_FOR_PICKUP,
+    OrderStatus.SHIPPED,
+    OrderStatus.CANCELLED,
   ],
-  [OrderRequestStatus.PAYMENT_PENDING]: [
-    OrderRequestStatus.CONFIRMED,
-    OrderRequestStatus.CANCELLED,
+  [OrderStatus.CONFIRMED]: [
+    OrderStatus.READY_FOR_PICKUP,
+    OrderStatus.SHIPPED,
+    OrderStatus.CANCELLED,
   ],
-  [OrderRequestStatus.CONFIRMED]: [
-    OrderRequestStatus.READY_FOR_PICKUP_OR_SHIPPED,
-    OrderRequestStatus.CANCELLED,
-  ],
-  [OrderRequestStatus.READY_FOR_PICKUP_OR_SHIPPED]: [
-    OrderRequestStatus.COMPLETED,
-    OrderRequestStatus.DISPUTED,
-  ],
-  [OrderRequestStatus.COMPLETED]: [OrderRequestStatus.DISPUTED],
-  [OrderRequestStatus.CANCELLED]: [],
-  [OrderRequestStatus.DISPUTED]: [],
+  [OrderStatus.READY_FOR_PICKUP]: [OrderStatus.COMPLETED, OrderStatus.DISPUTED],
+  [OrderStatus.SHIPPED]: [OrderStatus.COMPLETED, OrderStatus.DISPUTED],
+  [OrderStatus.COMPLETED]: [OrderStatus.DISPUTED],
+  [OrderStatus.CANCELLED]: [],
+  [OrderStatus.DISPUTED]: [],
 };
 
 @Injectable()
@@ -46,7 +42,7 @@ export class OrdersService {
     private readonly notificationsService: NotificationsService,
   ) {}
 
-  async createRequest(listingId: string, requesterId: string, dto: CreateOrderRequestDto) {
+  async createRequest(listingId: string, buyerId: string, dto: CreateOrderRequestDto) {
     const listing = await this.prisma.listing.findFirst({
       where: {
         id: listingId,
@@ -59,7 +55,7 @@ export class OrdersService {
       throw new NotFoundException('Available listing not found');
     }
 
-    if (listing.ownerId === requesterId) {
+    if (listing.ownerId === buyerId) {
       throw new BadRequestException('You cannot request your own listing');
     }
 
@@ -67,8 +63,8 @@ export class OrdersService {
       throw new BadRequestException('Use exchange proposals endpoint for EXCHANGE listings');
     }
 
-    const requestType =
-      listing.listingType === ListingType.DONATION ? RequestType.DONATION : RequestType.PURCHASE;
+    const orderType =
+      listing.listingType === ListingType.DONATION ? OrderType.DONATION : OrderType.PURCHASE;
 
     const fulfilmentMethod = dto.fulfilmentMethod ?? 'PICKUP';
     if (fulfilmentMethod === 'PICKUP' && !listing.pickupAvailable) {
@@ -78,16 +74,17 @@ export class OrdersService {
       throw new BadRequestException('Shipping is not enabled for this listing');
     }
 
-    const existingActive = await this.prisma.orderRequest.findFirst({
+    const existingActive = await this.prisma.order.findFirst({
       where: {
         listingId,
-        requesterId,
+        buyerId,
         status: {
           in: [
-            OrderRequestStatus.REQUESTED,
-            OrderRequestStatus.ACCEPTED,
-            OrderRequestStatus.CONFIRMED,
-            OrderRequestStatus.READY_FOR_PICKUP_OR_SHIPPED,
+            OrderStatus.REQUESTED,
+            OrderStatus.ACCEPTED,
+            OrderStatus.CONFIRMED,
+            OrderStatus.READY_FOR_PICKUP,
+            OrderStatus.SHIPPED,
           ],
         },
       },
@@ -98,25 +95,66 @@ export class OrdersService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const created = await tx.orderRequest.create({
+      const unitPrice = listing.listingType === ListingType.SALE ? listing.priceInr : null;
+      const created = await tx.order.create({
         data: {
           listingId,
-          requesterId,
-          ownerId: listing.ownerId,
-          requestType,
+          buyerId,
+          sellerId: listing.ownerId,
+          orderType,
           fulfilmentMethod,
+          totalAmountInr: unitPrice,
           note: dto.note?.trim() || null,
+          items: {
+            create: {
+              listingId,
+              quantity: 1,
+              unitPriceInr: unitPrice,
+            },
+          },
+          ...(orderType === OrderType.PURCHASE
+            ? {
+                purchaseRequest: {
+                  create: {
+                    listingId,
+                    buyerId,
+                    sellerId: listing.ownerId,
+                    offeredPriceInr: dto.offeredPriceInr ?? unitPrice,
+                    fulfilmentMethod,
+                    note: dto.note?.trim() || null,
+                  },
+                },
+              }
+            : {
+                donationRequest: {
+                  create: {
+                    listingId,
+                    receiverId: buyerId,
+                    donorId: listing.ownerId,
+                    reason: dto.note?.trim() || null,
+                    fulfilmentMethod,
+                  },
+                },
+              }),
+          history: {
+            create: {
+              actorId: buyerId,
+              fromStatus: null,
+              toStatus: OrderStatus.REQUESTED,
+              note: dto.note?.trim() || null,
+            },
+          },
         },
       });
 
       await this.notificationsService.createWithClient(tx, {
         userId: listing.ownerId,
         type:
-          requestType === RequestType.DONATION
+          orderType === OrderType.DONATION
             ? NotificationType.DONATION_REQUEST_CREATED
             : NotificationType.ORDER_REQUEST_CREATED,
         payload: {
-          requestId: created.id,
+          orderId: created.id,
           listingId: listing.id,
           listingTitle: listing.title,
         },
@@ -127,8 +165,8 @@ export class OrdersService {
   }
 
   async listMyRequests(userId: string) {
-    return this.prisma.orderRequest.findMany({
-      where: { requesterId: userId },
+    const orders = await this.prisma.order.findMany({
+      where: { buyerId: userId },
       include: {
         listing: {
           select: {
@@ -141,17 +179,33 @@ export class OrdersService {
             status: true,
           },
         },
-        owner: {
-          select: { id: true, name: true, city: true, state: true },
+        seller: {
+          select: {
+            id: true,
+            profile: { select: { name: true, city: true, state: true } },
+          },
         },
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    return orders.map((order) => ({
+      ...order,
+      requesterId: order.buyerId,
+      ownerId: order.sellerId,
+      requestType: order.orderType,
+      owner: {
+        id: order.seller.id,
+        name: order.seller.profile?.name ?? 'Reader',
+        city: order.seller.profile?.city ?? null,
+        state: order.seller.profile?.state ?? null,
+      },
+    }));
   }
 
-  async listIncomingRequests(ownerId: string) {
-    return this.prisma.orderRequest.findMany({
-      where: { ownerId },
+  async listIncomingRequests(sellerId: string) {
+    const orders = await this.prisma.order.findMany({
+      where: { sellerId },
       include: {
         listing: {
           select: {
@@ -162,28 +216,44 @@ export class OrdersService {
             status: true,
           },
         },
-        requester: {
-          select: { id: true, name: true, city: true, state: true },
+        buyer: {
+          select: {
+            id: true,
+            profile: { select: { name: true, city: true, state: true } },
+          },
         },
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    return orders.map((order) => ({
+      ...order,
+      requesterId: order.buyerId,
+      ownerId: order.sellerId,
+      requestType: order.orderType,
+      requester: {
+        id: order.buyer.id,
+        name: order.buyer.profile?.name ?? 'Reader',
+        city: order.buyer.profile?.city ?? null,
+        state: order.buyer.profile?.state ?? null,
+      },
+    }));
   }
 
-  async updateStatus(requestId: string, actorId: string, dto: UpdateOrderRequestStatusDto) {
-    const order = await this.prisma.orderRequest.findUnique({
-      where: { id: requestId },
+  async updateStatus(orderId: string, actorId: string, dto: UpdateOrderRequestStatusDto) {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
       include: { listing: { select: { id: true, title: true } } },
     });
 
     if (!order) {
-      throw new NotFoundException('Request not found');
+      throw new NotFoundException('Order request not found');
     }
 
-    const isOwner = order.ownerId === actorId;
-    const isRequester = order.requesterId === actorId;
-    if (!isOwner && !isRequester) {
-      throw new ForbiddenException('You are not a participant in this request');
+    const isSeller = order.sellerId === actorId;
+    const isBuyer = order.buyerId === actorId;
+    if (!isSeller && !isBuyer) {
+      throw new ForbiddenException('You are not a participant in this order');
     }
 
     const allowedNext = ALLOWED_TRANSITIONS[order.status];
@@ -194,57 +264,85 @@ export class OrdersService {
     }
 
     if (
-      (dto.status === OrderRequestStatus.ACCEPTED ||
-        dto.status === OrderRequestStatus.CONFIRMED ||
-        dto.status === OrderRequestStatus.READY_FOR_PICKUP_OR_SHIPPED) &&
-      !isOwner
+      (dto.status === OrderStatus.ACCEPTED ||
+        dto.status === OrderStatus.CONFIRMED ||
+        dto.status === OrderStatus.READY_FOR_PICKUP ||
+        dto.status === OrderStatus.SHIPPED) &&
+      !isSeller
     ) {
       throw new ForbiddenException('Only the listing owner can advance the order to this state');
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const updated = await tx.orderRequest.update({
-        where: { id: requestId },
+      let nextStatus = dto.status;
+      let buyerConfirmedAt = order.buyerConfirmedAt;
+      let sellerConfirmedAt = order.sellerConfirmedAt;
+
+      if (dto.status === OrderStatus.COMPLETED) {
+        if (isBuyer) buyerConfirmedAt = new Date();
+        if (isSeller) sellerConfirmedAt = new Date();
+
+        if (order.orderType === OrderType.DONATION && (!buyerConfirmedAt || !sellerConfirmedAt)) {
+          nextStatus = order.status;
+        }
+      }
+
+      const updated = await tx.order.update({
+        where: { id: orderId },
         data: {
-          status: dto.status,
-          ...(dto.status === OrderRequestStatus.COMPLETED && isOwner
-            ? { ownerConfirmedAt: new Date() }
-            : {}),
-          ...(dto.status === OrderRequestStatus.COMPLETED && isRequester
-            ? { requesterConfirmedAt: new Date() }
-            : {}),
+          status: nextStatus,
+          buyerConfirmedAt,
+          sellerConfirmedAt,
+          history: {
+            create: {
+              actorId,
+              fromStatus: order.status,
+              toStatus: nextStatus,
+              note: dto.note?.trim() || null,
+            },
+          },
         },
       });
 
-      if (dto.status === OrderRequestStatus.ACCEPTED) {
+      if (order.orderType === OrderType.DONATION && dto.status === OrderStatus.COMPLETED) {
+        await tx.donationRequest.updateMany({
+          where: { orderId },
+          data: {
+            donorConfirmedAt: sellerConfirmedAt,
+            receiverConfirmedAt: buyerConfirmedAt,
+          },
+        });
+      }
+
+      if (nextStatus === OrderStatus.ACCEPTED) {
         await tx.listing.update({
           where: { id: order.listingId },
           data: { status: ListingStatus.RESERVED },
         });
-      } else if (dto.status === OrderRequestStatus.COMPLETED) {
+      } else if (nextStatus === OrderStatus.COMPLETED) {
         await tx.listing.update({
           where: { id: order.listingId },
           data: { status: ListingStatus.COMPLETED },
         });
-      } else if (dto.status === OrderRequestStatus.CANCELLED) {
+      } else if (nextStatus === OrderStatus.CANCELLED) {
         await tx.listing.update({
           where: { id: order.listingId },
           data: { status: ListingStatus.AVAILABLE },
         });
       }
 
-      const recipientId = isOwner ? order.requesterId : order.ownerId;
+      const recipientId = isSeller ? order.buyerId : order.sellerId;
       await this.notificationsService.createWithClient(tx, {
         userId: recipientId,
         type:
-          order.requestType === RequestType.DONATION
+          order.orderType === OrderType.DONATION
             ? NotificationType.DONATION_REQUEST_UPDATED
             : NotificationType.ORDER_REQUEST_UPDATED,
         payload: {
-          requestId: order.id,
+          orderId: order.id,
           listingId: order.listingId,
           listingTitle: order.listing.title,
-          status: dto.status,
+          status: nextStatus,
         },
       });
 

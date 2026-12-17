@@ -42,8 +42,11 @@ export default function AdminDashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
+  const isAdmin =
+    Boolean(user?.roles.includes('ADMIN')) || Boolean(user?.roles.includes('SUPER_ADMIN'));
+
   const load = useCallback(async () => {
-    if (!user || (user.role !== 'ADMIN' && user.role !== 'MODERATOR')) {
+    if (!isAdmin) {
       setLoading(false);
       return;
     }
@@ -63,11 +66,11 @@ export default function AdminDashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [isAdmin]);
 
   useEffect(() => {
     let active = true;
-    if (!user || (user.role !== 'ADMIN' && user.role !== 'MODERATOR')) {
+    if (!isAdmin) {
       Promise.resolve().then(() => {
         if (active) setLoading(false);
       });
@@ -97,7 +100,7 @@ export default function AdminDashboardPage() {
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [isAdmin]);
 
   const moderateReport = async (id: string, status: ReportStatus) => {
     setError(null);
@@ -119,11 +122,11 @@ export default function AdminDashboardPage() {
     );
   }
 
-  if (!user || (user.role !== 'ADMIN' && user.role !== 'MODERATOR')) {
+  if (!isAdmin) {
     return (
       <div className="bookbridge-container max-w-2xl py-12">
         <EmptyState
-          title="Moderator or Admin role required"
+          title="Admin role required"
           description="Only authorized BOOKBRIDGE moderators and administrators can access moderation queues and audit logs."
         />
       </div>

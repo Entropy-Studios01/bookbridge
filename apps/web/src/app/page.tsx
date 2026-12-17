@@ -46,7 +46,7 @@ export default function HomePage() {
         if (mounted) {
           if (err instanceof ApiClientError && err.statusCode >= 500) {
             setApiNotice(
-              'Live listings will appear automatically once Supabase PostgreSQL is connected to the NestJS API.',
+              'Live listings will appear automatically once PostgreSQL is connected to the NestJS API.',
             );
           } else if (err instanceof Error) {
             setApiNotice(err.message);

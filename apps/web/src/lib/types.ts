@@ -1,4 +1,4 @@
-export type UserRole = 'USER' | 'MODERATOR' | 'ADMIN';
+export type UserRole = 'BUYER' | 'SELLER' | 'DONOR' | 'RECEIVER' | 'ADMIN' | 'SUPER_ADMIN';
 export type ListingType = 'SALE' | 'DONATION' | 'EXCHANGE';
 export type BookCondition = 'LIKE_NEW' | 'VERY_GOOD' | 'GOOD' | 'ACCEPTABLE';
 export type ListingStatus = 'AVAILABLE' | 'RESERVED' | 'COMPLETED' | 'REMOVED';
@@ -6,9 +6,9 @@ export type FulfilmentMethod = 'PICKUP' | 'SHIPPING';
 export type OrderRequestStatus =
   | 'REQUESTED'
   | 'ACCEPTED'
-  | 'PAYMENT_PENDING'
   | 'CONFIRMED'
-  | 'READY_FOR_PICKUP_OR_SHIPPED'
+  | 'READY_FOR_PICKUP'
+  | 'SHIPPED'
   | 'COMPLETED'
   | 'CANCELLED'
   | 'DISPUTED';
@@ -20,14 +20,14 @@ export type ExchangeProposalStatus =
   | 'CANCELLED'
   | 'COMPLETED';
 
-export type ReportTargetType = 'LISTING' | 'USER' | 'MESSAGE' | 'ORDER_REQUEST';
+export type ReportTargetType = 'LISTING' | 'USER' | 'MESSAGE' | 'ORDER';
 export type ReportStatus = 'OPEN' | 'UNDER_REVIEW' | 'RESOLVED' | 'DISMISSED';
 
 export interface AuthUserSummary {
   id: string;
   name: string;
   email: string;
-  role: UserRole;
+  roles: UserRole[];
   preferredLanguage: string;
   emailVerified: boolean;
 }
@@ -41,6 +41,7 @@ export interface AuthResponse {
 export interface PrivateUserProfile {
   id: string;
   name: string;
+  bio: string | null;
   email: string;
   phone: string | null;
   avatarUrl: string | null;
@@ -48,8 +49,7 @@ export interface PrivateUserProfile {
   interests: string[];
   city: string | null;
   state: string | null;
-  postalCode: string | null;
-  role: UserRole;
+  roles: UserRole[];
   emailVerified: boolean;
   phoneVerified: boolean;
   createdAt: string;

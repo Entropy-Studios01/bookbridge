@@ -2,12 +2,12 @@ import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { UserRole, UserStatus } from '@prisma/client';
-import * as bcrypt from 'bcryptjs';
+import * as argon2 from 'argon2';
 import { PrismaService } from '../prisma/prisma.service';
 import { VerificationChannelAdapter } from './adapters/verification-channel.adapter';
 import { AuthService } from './auth.service';
 
-describe('AuthService', () => {
+describe('AuthService (Argon2id + Refresh Rotation)', () => {
   let authService: AuthService;
   let prisma: {
     user: { findFirst: jest.Mock; findUnique: jest.Mock; create: jest.Mock; update: jest.Mock };
@@ -18,6 +18,7 @@ describe('AuthService', () => {
       updateMany: jest.Mock;
     };
     verificationToken: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
+    passwordResetToken: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
     $transaction: jest.Mock;
   };
   let jwtService: { signAsync: jest.Mock; verifyAsync: jest.Mock };
@@ -42,6 +43,11 @@ describe('AuthService', () => {
         findFirst: jest.fn(),
         update: jest.fn(),
       },
+      passwordResetToken: {
+        create: jest.fn(),
+        findFirst: jest.fn(),
+        update: jest.fn(),
+      },
       $transaction: jest.fn(async (cb: (tx: typeof prisma) => unknown) => cb(prisma)),
     };
 
@@ -59,7 +65,7 @@ describe('AuthService', () => {
     };
 
     const configService = {
-      get: jest.fn((key: string, fallback?: unknown) => fallback),
+      get: jest.fn((_key: string, fallback?: unknown) => fallback),
     } as unknown as ConfigService;
 
     authService = new AuthService(
@@ -74,15 +80,15 @@ describe('AuthService', () => {
     );
   });
 
-  it('registers a new user with hashed password and issues token pair', async () => {
+  it('registers a new user with Argon2id hash and normalized profile/preferences', async () => {
     prisma.user.findFirst.mockResolvedValue(null);
     prisma.user.create.mockResolvedValue({
       id: 'user-1',
-      name: 'Aarav',
       email: 'aarav@example.com',
-      role: UserRole.USER,
-      preferredLanguage: 'en',
+      roles: [UserRole.BUYER, UserRole.SELLER, UserRole.DONOR, UserRole.RECEIVER],
       emailVerifiedAt: null,
+      profile: { name: 'Aarav' },
+      preference: { preferredLanguage: 'en' },
     });
     prisma.verificationToken.create.mockResolvedValue({ id: 'vt-1' });
     prisma.refreshToken.create.mockResolvedValue({ id: 'rt-1' });
@@ -96,13 +102,14 @@ describe('AuthService', () => {
     expect(res.accessToken).toBe('access.jwt.token');
     expect(res.refreshToken).toBe('refresh.jwt.token');
     expect(res.user.email).toBe('aarav@example.com');
+    expect(res.user.roles).toContain(UserRole.BUYER);
     const createArgs = prisma.user.create.mock.calls[0][0];
-    expect(createArgs.data.passwordHash).not.toBe('Password123');
+    expect(createArgs.data.passwordHash).toMatch(/^\$argon2id\$/);
     expect(verificationAdapter.sendEmailVerification).toHaveBeenCalledTimes(1);
   });
 
   it('rejects duplicate email registration', async () => {
-    prisma.user.findFirst.mockResolvedValue({ id: 'existing-1', email: 'aarav@example.com' });
+    prisma.user.findFirst.mockResolvedValue({ id: 'existing-1' });
 
     await expect(
       authService.register({
@@ -113,14 +120,16 @@ describe('AuthService', () => {
     ).rejects.toThrow(ConflictException);
   });
 
-  it('validates password and rejects invalid login', async () => {
-    const hash = await bcrypt.hash('Correct123', 4);
+  it('validates Argon2id password and rejects invalid login', async () => {
+    const hash = await argon2.hash('Correct123', { type: argon2.argon2id });
     prisma.user.findUnique.mockResolvedValue({
       id: 'user-1',
       email: 'aarav@example.com',
       passwordHash: hash,
       status: UserStatus.ACTIVE,
       deletedAt: null,
+      profile: { name: 'Aarav' },
+      preference: { preferredLanguage: 'en' },
     });
 
     await expect(
@@ -172,11 +181,11 @@ describe('AuthService', () => {
     });
     prisma.user.findFirst.mockResolvedValue({
       id: 'user-1',
-      name: 'Aarav',
       email: 'aarav@example.com',
-      role: UserRole.USER,
-      preferredLanguage: 'en',
+      roles: [UserRole.BUYER, UserRole.SELLER],
       emailVerifiedAt: null,
+      profile: { name: 'Aarav' },
+      preference: { preferredLanguage: 'en' },
     });
     prisma.refreshToken.create.mockResolvedValue({ id: 'rt-2' });
 

@@ -111,9 +111,9 @@ export function DatabaseStatusNotice() {
           </span>
         ) : (
           <span>
-            <strong>Supabase PostgreSQL not connected yet:</strong> API server is live, but
-            database-backed reads and writes are waiting on <code>apps/api/.env</code>{' '}
-            credentials ({readiness?.checks.database.reason ?? 'Database unconfigured'}).
+            <strong>PostgreSQL database not connected yet:</strong> API server is live, but
+            database-backed reads and writes require PostgreSQL connectivity configured in{' '}
+            <code>apps/api/.env</code> ({readiness?.checks.database.reason ?? 'Database unconfigured'}).
           </span>
         )}
       </div>

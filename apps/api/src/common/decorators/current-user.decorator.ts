@@ -4,7 +4,7 @@ import { UserRole } from '@prisma/client';
 export interface AuthenticatedUser {
   id: string;
   email: string;
-  role: UserRole;
+  roles: UserRole[];
 }
 
 export const CurrentUser = createParamDecorator(

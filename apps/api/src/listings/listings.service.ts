@@ -30,11 +30,15 @@ const LISTING_INCLUDE = {
   owner: {
     select: {
       id: true,
-      name: true,
-      avatarUrl: true,
-      city: true,
-      state: true,
       emailVerifiedAt: true,
+      profile: {
+        select: {
+          name: true,
+          avatarUrl: true,
+          city: true,
+          state: true,
+        },
+      },
     },
   },
 } satisfies Prisma.ListingInclude;
@@ -144,7 +148,7 @@ export class ListingsService {
     };
   }
 
-  async findOne(id: string): Promise<ListingResponseDto> {
+  async findOne(id: string, viewerUserId?: string): Promise<ListingResponseDto> {
     const listing = await this.prisma.listing.findFirst({
       where: {
         id,
@@ -157,6 +161,15 @@ export class ListingsService {
     if (!listing) {
       throw new NotFoundException('Listing not found');
     }
+
+    await this.prisma.listingView
+      .create({
+        data: {
+          listingId: listing.id,
+          viewerUserId: viewerUserId ?? null,
+        },
+      })
+      .catch(() => undefined);
 
     return this.toResponseDto(listing);
   }
@@ -344,11 +357,13 @@ export class ListingsService {
         : Math.max(...existing.images.map((img) => img.sortOrder)) + 1;
 
     try {
-      const image = await this.prisma.listingImage.create({
+      return await this.prisma.listingImage.create({
         data: {
           listingId,
           imageUrl: stored.publicUrl,
           storageKey: stored.storageKey,
+          mimeType: stored.mimeType,
+          sizeBytes: stored.sizeBytes,
           sortOrder: nextSortOrder,
         },
         select: {
@@ -357,7 +372,6 @@ export class ListingsService {
           sortOrder: true,
         },
       });
-      return image;
     } catch (error) {
       await this.storageAdapter.deleteFile(stored.storageKey);
       throw error;
@@ -406,8 +420,9 @@ export class ListingsService {
   }
 
   private assertOwnerOrAdmin(ownerId: string, actor: AuthenticatedUser): void {
-    const isAdminOrMod = actor.role === UserRole.ADMIN || actor.role === UserRole.MODERATOR;
-    if (ownerId !== actor.id && !isAdminOrMod) {
+    const isAdmin =
+      actor.roles.includes(UserRole.ADMIN) || actor.roles.includes(UserRole.SUPER_ADMIN);
+    if (ownerId !== actor.id && !isAdmin) {
       throw new ForbiddenException('You do not have permission to modify this listing');
     }
   }
@@ -439,10 +454,10 @@ export class ListingsService {
       images: row.images,
       owner: {
         id: row.owner.id,
-        name: row.owner.name,
-        avatarUrl: row.owner.avatarUrl,
-        city: row.owner.city,
-        state: row.owner.state,
+        name: row.owner.profile?.name ?? 'Reader',
+        avatarUrl: row.owner.profile?.avatarUrl ?? null,
+        city: row.owner.profile?.city ?? null,
+        state: row.owner.profile?.state ?? null,
         emailVerified: Boolean(row.owner.emailVerifiedAt),
       },
       createdAt: row.createdAt,
