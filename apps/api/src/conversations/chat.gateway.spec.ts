@@ -1,6 +1,7 @@
 import { JwtService } from '@nestjs/jwt';
 import { WsException } from '@nestjs/websockets';
 import { Socket } from 'socket.io';
+import { PrismaService } from '../prisma/prisma.service';
 import { ChatGateway } from './chat.gateway';
 import { ConversationsService } from './conversations.service';
 
@@ -12,6 +13,7 @@ describe('ChatGateway', () => {
     sendMessage: jest.Mock;
     markRead: jest.Mock;
   };
+  let prisma: { user: { findFirst: jest.Mock } };
   let emitMock: jest.Mock;
 
   beforeEach(() => {
@@ -21,6 +23,11 @@ describe('ChatGateway', () => {
       sendMessage: jest.fn(),
       markRead: jest.fn(),
     };
+    prisma = {
+      user: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'user-1' }),
+      },
+    };
     gateway = new ChatGateway(
       jwtService as unknown as JwtService,
       {
@@ -28,6 +35,7 @@ describe('ChatGateway', () => {
         refreshSecret: 'test-refresh-secret-min-32-chars',
       },
       conversationsService as unknown as ConversationsService,
+      prisma as unknown as PrismaService,
     );
     emitMock = jest.fn();
     gateway.server = { to: jest.fn().mockReturnValue({ emit: emitMock }) } as never;
@@ -46,7 +54,22 @@ describe('ChatGateway', () => {
     expect(disconnect).toHaveBeenCalledWith(true);
   });
 
-  it('authenticates socket connection from handshake auth token', async () => {
+  it('rejects suspended or deleted users even with a syntactically valid JWT', async () => {
+    jwtService.verifyAsync.mockResolvedValue({ sub: 'user-suspended', type: 'access' });
+    prisma.user.findFirst.mockResolvedValue(null);
+    const disconnect = jest.fn();
+    const client = {
+      id: 'sock-suspended',
+      handshake: { auth: { token: 'Bearer valid-jwt' }, headers: {} },
+      data: {},
+      disconnect,
+    } as unknown as Socket & { data: { userId?: string } };
+
+    await gateway.handleConnection(client);
+    expect(disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('authenticates active socket connection from handshake auth token', async () => {
     jwtService.verifyAsync.mockResolvedValue({ sub: 'user-1', type: 'access' });
     const disconnect = jest.fn();
     const client = {
@@ -97,5 +120,31 @@ describe('ChatGateway', () => {
     await expect(
       gateway.handleSendMessage(client, { conversationId: 'conv-1', messageText: 'Hi' }),
     ).rejects.toThrow(WsException);
+  });
+
+  it('waits for in-flight handleConnection authentication before handling immediate join', async () => {
+    jwtService.verifyAsync.mockImplementation(
+      () =>
+        new Promise((resolve) => setTimeout(() => resolve({ sub: 'user-1', type: 'access' }), 15)),
+    );
+    conversationsService.getMessages.mockResolvedValue([]);
+
+    const join = jest.fn();
+    const disconnect = jest.fn();
+    const client = {
+      id: 'sock-race',
+      handshake: { auth: { token: 'Bearer valid-jwt' }, headers: {} },
+      data: {},
+      join,
+      disconnect,
+    } as unknown as Socket & { data: { userId?: string; authPromise?: Promise<void> } };
+
+    const connectionPromise = gateway.handleConnection(client);
+    await expect(gateway.handleJoin(client, { conversationId: 'conv-race' })).resolves.toEqual({
+      joined: 'conv-race',
+    });
+    await connectionPromise;
+    expect(join).toHaveBeenCalledWith('conv-race');
+    expect(disconnect).not.toHaveBeenCalled();
   });
 });

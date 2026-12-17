@@ -6,15 +6,18 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Res,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
+import { Response } from 'express';
 import { memoryStorage } from 'multer';
-import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { AuthenticatedUser, CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -28,7 +31,10 @@ const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 @UseGuards(JwtAuthGuard)
 @Controller()
 export class StudentVerificationController {
-  constructor(private readonly studentVerificationService: StudentVerificationService) {}
+  constructor(
+    private readonly studentVerificationService: StudentVerificationService,
+    private readonly configService: ConfigService,
+  ) {}
 
   @Post('me/student-verification')
   @UseInterceptors(
@@ -65,6 +71,29 @@ export class StudentVerificationController {
   @ApiOperation({ summary: 'List current user student verification requests' })
   getMine(@CurrentUser('id') userId: string) {
     return this.studentVerificationService.getMine(userId);
+  }
+
+  @Get('student-verifications/:id/document')
+  @ApiOperation({ summary: 'Download verification document (owner or admin only)' })
+  async getDocument(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() actor: AuthenticatedUser,
+    @Res() res: Response,
+  ) {
+    const uploadDir = this.configService.get<string>('LOCAL_UPLOAD_DIR', './uploads');
+    const resolved = await this.studentVerificationService.getDocumentForActor(
+      id,
+      actor,
+      uploadDir,
+    );
+    if (resolved.filePath) {
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.sendFile(resolved.filePath);
+      return;
+    }
+    if (resolved.redirectUrl) {
+      res.redirect(resolved.redirectUrl);
+    }
   }
 
   @Get('admin/student-verifications')

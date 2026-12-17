@@ -16,7 +16,10 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { UserRole } from '@prisma/client';
+import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
 import { BooksService } from './books.service';
 import {
   BookResponseDto,
@@ -71,9 +74,10 @@ export class BooksController {
   }
 
   @Patch('books/:id')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Update a book catalog entry' })
+  @ApiOperation({ summary: 'Update a book catalog entry (admin only)' })
   @ApiOkResponse({ type: BookResponseDto })
   update(
     @Param('id', ParseUUIDPipe) id: string,

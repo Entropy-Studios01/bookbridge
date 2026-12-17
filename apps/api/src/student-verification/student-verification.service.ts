@@ -1,5 +1,14 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { StudentVerificationStatus } from '@prisma/client';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { StudentVerificationStatus, UserRole } from '@prisma/client';
+import * as fs from 'fs';
+import * as path from 'path';
+import { AuthenticatedUser } from '../common/decorators/current-user.decorator';
 import { STORAGE_ADAPTER, StorageAdapter } from '../common/storage/storage.adapter';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReviewVerificationDto, SubmitVerificationDto } from './dto/student-verification.dto';
@@ -112,6 +121,7 @@ export class StudentVerificationService {
         },
       },
       orderBy: { createdAt: 'desc' },
+      take: 100,
     });
   }
 
@@ -148,6 +158,7 @@ export class StudentVerificationService {
         },
       },
       orderBy: { createdAt: 'desc' },
+      take: 100,
     });
   }
 
@@ -219,5 +230,43 @@ export class StudentVerificationService {
 
       return updated;
     });
+  }
+
+  /**
+   * Resolves a verification ID document strictly for the verification owner or an admin.
+   */
+  async getDocumentForActor(
+    verificationId: string,
+    actor: AuthenticatedUser,
+    uploadDir = './uploads',
+  ): Promise<{ filePath?: string; redirectUrl?: string }> {
+    const verification = await this.prisma.studentVerification.findUnique({
+      where: { id: verificationId },
+      select: { id: true, userId: true, documentKey: true, documentUrl: true },
+    });
+
+    if (!verification) {
+      throw new NotFoundException('Student verification request not found');
+    }
+
+    const isAdmin =
+      actor.roles.includes(UserRole.ADMIN) || actor.roles.includes(UserRole.SUPER_ADMIN);
+    if (verification.userId !== actor.id && !isAdmin) {
+      throw new ForbiddenException('You do not have permission to view this verification document');
+    }
+
+    if (verification.documentKey) {
+      const baseDir = path.resolve(uploadDir);
+      const targetPath = path.resolve(baseDir, verification.documentKey);
+      if (targetPath.startsWith(baseDir + path.sep) && fs.existsSync(targetPath)) {
+        return { filePath: targetPath };
+      }
+    }
+
+    if (verification.documentUrl && /^https?:\/\//i.test(verification.documentUrl)) {
+      return { redirectUrl: verification.documentUrl };
+    }
+
+    throw new NotFoundException('Verification document file is not available');
   }
 }

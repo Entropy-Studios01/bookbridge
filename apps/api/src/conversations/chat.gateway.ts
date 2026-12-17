@@ -1,4 +1,4 @@
-import { Inject, Logger } from '@nestjs/common';
+import { Inject, Logger, OnModuleDestroy } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import {
   ConnectedSocket,
@@ -9,28 +9,44 @@ import {
   WebSocketServer,
   WsException,
 } from '@nestjs/websockets';
+import { UserStatus } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
 import {
   AccessTokenPayload,
   JWT_RUNTIME_SECRETS,
   JwtRuntimeSecrets,
 } from '../auth/strategies/jwt.strategy';
+import { redactString } from '../common/logging/log-redactor';
+import { PrismaService } from '../prisma/prisma.service';
 import { ConversationsService } from './conversations.service';
 
 interface AuthenticatedSocket extends Socket {
   data: {
     userId?: string;
+    authPromise?: Promise<void>;
   };
+}
+
+function isOriginAllowed(origin: string | undefined): boolean {
+  if (!origin) return true;
+  const raw = process.env.CORS_ORIGINS || 'http://localhost:3000';
+  const allowlist = raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return allowlist.includes(origin);
 }
 
 @WebSocketGateway({
   namespace: '/chat',
   cors: {
-    origin: true,
+    origin: (origin, callback) => {
+      callback(null, isOriginAllowed(origin));
+    },
     credentials: true,
   },
 })
-export class ChatGateway implements OnGatewayConnection {
+export class ChatGateway implements OnGatewayConnection, OnModuleDestroy {
   private readonly logger = new Logger(ChatGateway.name);
 
   @WebSocketServer()
@@ -40,9 +56,16 @@ export class ChatGateway implements OnGatewayConnection {
     private readonly jwtService: JwtService,
     @Inject(JWT_RUNTIME_SECRETS) private readonly secrets: JwtRuntimeSecrets,
     private readonly conversationsService: ConversationsService,
+    private readonly prisma: PrismaService,
   ) {}
 
-  async handleConnection(client: AuthenticatedSocket): Promise<void> {
+  handleConnection(client: AuthenticatedSocket): Promise<void> {
+    const authPromise = this.authenticateClient(client);
+    client.data.authPromise = authPromise;
+    return authPromise;
+  }
+
+  private async authenticateClient(client: AuthenticatedSocket): Promise<void> {
     const token = this.extractToken(client);
     if (!token) {
       client.disconnect(true);
@@ -57,10 +80,42 @@ export class ChatGateway implements OnGatewayConnection {
         client.disconnect(true);
         return;
       }
-      client.data.userId = payload.sub;
-    } catch {
-      this.logger.warn(`Rejected unauthorized WebSocket connection ${client.id}`);
+
+      const activeUser = await this.prisma.user.findFirst({
+        where: {
+          id: payload.sub,
+          status: UserStatus.ACTIVE,
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+
+      if (!activeUser) {
+        this.logger.warn(`Rejected WebSocket connection for inactive/missing user ${payload.sub}`);
+        client.disconnect(true);
+        return;
+      }
+
+      client.data.userId = activeUser.id;
+    } catch (error) {
+      this.logger.warn(
+        `Rejected unauthorized WebSocket connection ${client.id}: ${error instanceof Error ? redactString(error.message) : 'invalid token'}`,
+      );
       client.disconnect(true);
+    }
+  }
+
+  private async resolveAuthenticatedUserId(client: AuthenticatedSocket): Promise<string | null> {
+    if (client.data.authPromise) {
+      await client.data.authPromise;
+    }
+    return client.data.userId ?? null;
+  }
+
+  onModuleDestroy(): void {
+    if (this.server && typeof this.server.disconnectSockets === 'function') {
+      this.logger.log('Disconnecting active WebSocket chat clients for graceful shutdown...');
+      this.server.disconnectSockets(true);
     }
   }
 
@@ -69,7 +124,7 @@ export class ChatGateway implements OnGatewayConnection {
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() payload: { conversationId?: string },
   ) {
-    const userId = client.data.userId;
+    const userId = await this.resolveAuthenticatedUserId(client);
     if (!userId || !payload?.conversationId) {
       throw new WsException('Unauthorized or missing conversationId');
     }
@@ -84,7 +139,7 @@ export class ChatGateway implements OnGatewayConnection {
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() payload: { conversationId?: string; messageText?: string },
   ) {
-    const userId = client.data.userId;
+    const userId = await this.resolveAuthenticatedUserId(client);
     if (!userId || !payload?.conversationId || !payload?.messageText?.trim()) {
       throw new WsException('Invalid message payload');
     }
@@ -102,7 +157,7 @@ export class ChatGateway implements OnGatewayConnection {
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() payload: { conversationId?: string },
   ) {
-    const userId = client.data.userId;
+    const userId = await this.resolveAuthenticatedUserId(client);
     if (!userId || !payload?.conversationId) {
       throw new WsException('Invalid read receipt payload');
     }

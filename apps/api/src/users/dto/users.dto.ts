@@ -6,10 +6,10 @@ import {
   IsBoolean,
   IsOptional,
   IsString,
-  IsUrl,
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { IsSafePublicHttpUrl } from '../../common/validators/safe-url.validator';
 
 export class UpdateProfileDto {
   @ApiPropertyOptional({ example: 'Aarav Sharma' })
@@ -53,7 +53,7 @@ export class UpdateProfileDto {
 
   @ApiPropertyOptional({ example: 'https://example.com/avatar.jpg' })
   @IsOptional()
-  @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
+  @IsSafePublicHttpUrl()
   @MaxLength(500)
   avatarUrl?: string;
 

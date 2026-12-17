@@ -28,7 +28,8 @@ export function configureApp(app: INestApplication): void {
   const storageDriver = configService.get<string>('STORAGE_DRIVER', 'local');
   if (storageDriver === 'local') {
     const uploadDir = path.resolve(configService.get<string>('LOCAL_UPLOAD_DIR', './uploads'));
-    app.use('/uploads', express.static(uploadDir));
+    // Serve public listing photos only; student verification IDs require authenticated download.
+    app.use('/uploads/listings', express.static(path.join(uploadDir, 'listings')));
   }
 
   app.setGlobalPrefix(apiPrefix);
