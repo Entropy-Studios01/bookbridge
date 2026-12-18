@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
+import { AuthShowcase } from '@/components/auth-showcase';
 import { ErrorBanner, SuccessBanner } from '@/components/state-banners';
 import { bookbridgeApi } from '@/lib/api-client';
 
@@ -9,6 +11,7 @@ export default function ResetPasswordPage() {
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -29,26 +32,39 @@ export default function ResetPasswordPage() {
   };
 
   return (
-    <div className="bookbridge-container flex justify-center py-14">
-      <div className="bookbridge-card w-full max-w-md p-7">
-        <h1 className="font-serif text-2xl font-bold text-ink-900">Set New Password</h1>
+    <AuthShowcase
+      badge="Set New Password"
+      headline="Secure your account with a fresh password."
+      subline="Enter the 6-digit verification code and choose a strong password to sign back in."
+    >
+      <div className="bookbridge-card w-full p-7 shadow-md">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+            <ShieldCheck className="h-5 w-5" />
+          </span>
+          <div>
+            <h1 className="font-serif text-2xl font-bold text-ink-900">Set New Password</h1>
+            <p className="text-xs text-ink-500">Verify your 6-digit reset code below.</p>
+          </div>
+        </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           {error ? <ErrorBanner message={error} /> : null}
           {success ? <SuccessBanner message={success} /> : null}
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-ink-700">Email</label>
+            <label className="mb-1.5 block text-xs font-semibold text-ink-700">Email</label>
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              placeholder="reader@bookbridge.in"
               className="bookbridge-input"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-ink-700">6-Digit Code</label>
+            <label className="mb-1.5 block text-xs font-semibold text-ink-700">6-Digit Code</label>
             <input
               type="text"
               required
@@ -56,23 +72,42 @@ export default function ResetPasswordPage() {
               maxLength={6}
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              className="bookbridge-input"
+              placeholder="123456"
+              className="bookbridge-input tracking-widest"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-ink-700">New Password</label>
-            <input
-              type="password"
-              required
-              minLength={8}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="bookbridge-input"
-            />
+            <label className="mb-1.5 block text-xs font-semibold text-ink-700">New Password</label>
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                required
+                minLength={8}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="At least 8 characters"
+                className="bookbridge-input pr-10"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-ink-500 transition-colors hover:bg-paper-100 hover:text-ink-900"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
 
-          <button type="submit" disabled={loading} className="bookbridge-btn-primary w-full">
-            {loading ? 'Updating...' : 'Reset Password'}
+          <button type="submit" disabled={loading} className="bookbridge-btn-primary w-full py-3">
+            {loading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Updating...</span>
+              </>
+            ) : (
+              'Reset Password'
+            )}
           </button>
         </form>
 
@@ -82,6 +117,6 @@ export default function ResetPasswordPage() {
           </Link>
         </p>
       </div>
-    </div>
+    </AuthShowcase>
   );
 }

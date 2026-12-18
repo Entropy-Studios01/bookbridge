@@ -167,6 +167,7 @@ export default function StudentVerificationPage() {
           </div>
         ) : (
           <EmptyState
+            variant="verification"
             title="No verification submitted yet"
             description="Submit your college email, enrollment number, or student ID card above."
           />

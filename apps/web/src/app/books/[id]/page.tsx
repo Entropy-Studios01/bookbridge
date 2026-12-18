@@ -31,6 +31,7 @@ export default function BookDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [savedHeart, setSavedHeart] = useState(false);
 
   const [fulfilmentMethod, setFulfilmentMethod] = useState<FulfilmentMethod>('PICKUP');
   const [requestNote, setRequestNote] = useState('');
@@ -141,6 +142,7 @@ export default function BookDetailPage() {
     setActionError(null);
     try {
       await bookbridgeApi.addToWishlist(listing.id);
+      setSavedHeart(true);
       setActionSuccess('Saved to your wishlist.');
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not save to wishlist');
@@ -449,8 +451,19 @@ export default function BookDetailPage() {
                   <button type="button" onClick={handleStartChat} className="bookbridge-btn-secondary">
                     <MessageSquare className="h-4 w-4 text-brand-600" /> Chat
                   </button>
-                  <button type="button" onClick={handleWishlist} className="bookbridge-btn-secondary">
-                    <Heart className="h-4 w-4 text-amberwarm-600" /> Save
+                  <button
+                    type="button"
+                    onClick={handleWishlist}
+                    className={`bookbridge-btn-secondary ${
+                      savedHeart ? 'border-amberwarm-500/40 bg-amberwarm-100/60 text-amberwarm-600' : ''
+                    }`}
+                  >
+                    <Heart
+                      className={`h-4 w-4 text-amberwarm-600 ${
+                        savedHeart ? 'bb-heart-pop fill-amberwarm-500' : ''
+                      }`}
+                    />{' '}
+                    {savedHeart ? 'Saved' : 'Save'}
                   </button>
                 </div>
               ) : null}

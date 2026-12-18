@@ -341,6 +341,7 @@ function BrowseContent() {
             </>
           ) : !error ? (
             <EmptyState
+              variant="search"
               title="No matching books found"
               description="Try clearing some filters or check back once more listings are published."
               action={

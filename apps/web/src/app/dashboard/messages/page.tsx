@@ -192,6 +192,7 @@ function MessagesContent() {
       {error ? <ErrorBanner message={error} /> : null}
       {conversations.length === 0 ? (
         <EmptyState
+          variant="chat"
           title="No conversations yet"
           description="Open any book listing and click Chat to coordinate pickup or ask questions safely inside BOOKBRIDGE."
         />
@@ -227,7 +228,7 @@ function MessagesContent() {
                 return (
                   <div
                     key={m.id}
-                    className={`flex ${mine ? 'justify-end' : 'justify-start'}`}
+                    className={`bb-fade-up flex ${mine ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
                       className={`max-w-[78%] rounded-xl px-3.5 py-2 text-sm ${

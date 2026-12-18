@@ -62,6 +62,7 @@ export default function WishlistPage() {
         </div>
       ) : (
         <EmptyState
+          variant="wishlist"
           title="Your wishlist is empty"
           description="Save books from discovery or detail pages to compare editions and prices."
           action={
