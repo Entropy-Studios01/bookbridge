@@ -92,6 +92,26 @@ export class ForgotPasswordDto {
   email!: string;
 }
 
+export class VerifyResetCodeDto {
+  @ApiProperty({ example: 'aarav@example.com' })
+  @IsEmail()
+  email!: string;
+
+  @ApiProperty({ example: '123456' })
+  @IsString()
+  @Length(6, 6)
+  @Matches(/^\d{6}$/, { message: 'Reset code must be a 6-digit numeric code' })
+  code!: string;
+}
+
+export class VerifyResetCodeResponseDto {
+  @ApiProperty()
+  valid!: boolean;
+
+  @ApiProperty()
+  message!: string;
+}
+
 export class ResetPasswordDto {
   @ApiProperty({ example: 'aarav@example.com' })
   @IsEmail()

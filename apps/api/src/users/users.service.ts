@@ -1,5 +1,12 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { UserRole, UserStatus } from '@prisma/client';
+import { STORAGE_ADAPTER, StorageAdapter } from '../common/storage/storage.adapter';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateAddressDto,
@@ -10,7 +17,12 @@ import {
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional()
+    @Inject(STORAGE_ADAPTER)
+    private readonly storageAdapter?: StorageAdapter,
+  ) {}
 
   async getMyProfile(userId: string): Promise<PrivateUserProfileDto> {
     const user = await this.prisma.user.findFirst({
@@ -86,6 +98,59 @@ export class UsersService {
         },
       });
     });
+
+    return this.getMyProfile(userId);
+  }
+
+  async uploadMyAvatar(
+    userId: string,
+    file: Express.Multer.File | undefined,
+  ): Promise<PrivateUserProfileDto> {
+    if (!file) {
+      throw new BadRequestException('Avatar image file is required');
+    }
+    if (!this.storageAdapter) {
+      throw new BadRequestException('Image storage adapter is not configured');
+    }
+
+    const existing = await this.prisma.user.findFirst({
+      where: { id: userId, deletedAt: null, status: UserStatus.ACTIVE },
+      select: { id: true, profile: { select: { avatarUrl: true } } },
+    });
+
+    if (!existing) {
+      throw new NotFoundException('User profile not found');
+    }
+
+    const stored = await this.storageAdapter.saveImage({
+      buffer: file.buffer,
+      originalName: file.originalname,
+      mimeType: file.mimetype,
+      folder: 'avatars',
+    });
+
+    try {
+      await this.prisma.userProfile.upsert({
+        where: { userId },
+        create: {
+          userId,
+          name: 'Reader',
+          avatarUrl: stored.publicUrl,
+        },
+        update: {
+          avatarUrl: stored.publicUrl,
+        },
+      });
+    } catch (error) {
+      await this.storageAdapter.deleteFile(stored.storageKey).catch(() => undefined);
+      throw error;
+    }
+
+    const previousAvatar = existing.profile?.avatarUrl;
+    if (previousAvatar && previousAvatar.startsWith('/uploads/avatars/')) {
+      const prevKey = previousAvatar.replace(/^\/uploads\//, '');
+      await this.storageAdapter.deleteFile(prevKey).catch(() => undefined);
+    }
 
     return this.getMyProfile(userId);
   }

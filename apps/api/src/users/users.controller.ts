@@ -7,9 +7,20 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { memoryStorage } from 'multer';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import {
@@ -19,6 +30,8 @@ import {
   UpdateProfileDto,
 } from './dto/users.dto';
 import { UsersService } from './users.service';
+
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 
 @ApiTags('Users & Profiles')
 @Controller()
@@ -44,6 +57,34 @@ export class UsersController {
     @Body() dto: UpdateProfileDto,
   ): Promise<PrivateUserProfileDto> {
     return this.usersService.updateMyProfile(userId, dto);
+  }
+
+  @Post('me/avatar')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: MAX_AVATAR_BYTES },
+    }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary' },
+      },
+      required: ['file'],
+    },
+  })
+  @ApiOperation({ summary: 'Upload or replace profile avatar image (JPEG/PNG/WebP, max 5MB)' })
+  @ApiOkResponse({ type: PrivateUserProfileDto })
+  uploadMyAvatar(
+    @CurrentUser('id') userId: string,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ): Promise<PrivateUserProfileDto> {
+    return this.usersService.uploadMyAvatar(userId, file);
   }
 
   @Get('me/addresses')

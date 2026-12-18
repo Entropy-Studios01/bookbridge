@@ -34,15 +34,20 @@ export class StudentVerificationService {
       );
     }
 
-    const existingPending = await this.prisma.studentVerification.findFirst({
+    const existingActive = await this.prisma.studentVerification.findFirst({
       where: {
         userId,
-        status: StudentVerificationStatus.PENDING,
+        status: {
+          in: [StudentVerificationStatus.PENDING, StudentVerificationStatus.APPROVED],
+        },
       },
-      select: { id: true },
+      select: { id: true, status: true },
     });
 
-    if (existingPending) {
+    if (existingActive?.status === StudentVerificationStatus.APPROVED) {
+      throw new BadRequestException('Your student status is already verified');
+    }
+    if (existingActive) {
       throw new BadRequestException('You already have a pending student verification request');
     }
 
@@ -104,9 +109,10 @@ export class StudentVerificationService {
 
   /**
    * List verification requests submitted by the current user, newest first.
+   * Redacts internal storage keys and replaces raw upload paths with the protected download route.
    */
   async getMine(userId: string) {
-    return this.prisma.studentVerification.findMany({
+    const rows = await this.prisma.studentVerification.findMany({
       where: { userId },
       include: {
         college: {
@@ -123,6 +129,13 @@ export class StudentVerificationService {
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
+
+    return rows.map(({ documentKey, documentUrl, ...rest }) => ({
+      ...rest,
+      hasDocument: Boolean(documentKey || documentUrl),
+      documentUrl:
+        documentKey || documentUrl ? `/api/v1/student-verifications/${rest.id}/document` : null,
+    }));
   }
 
   /**

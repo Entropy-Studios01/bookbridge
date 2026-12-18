@@ -27,6 +27,9 @@ describe('BOOKBRIDGE Security Controls (e2e)', () => {
     order: {
       findUnique: jest.fn(),
     },
+    listing: {
+      findFirst: jest.fn(),
+    },
     paymentTransaction: {
       findUnique: jest.fn(),
     },
@@ -189,6 +192,54 @@ describe('BOOKBRIDGE Security Controls (e2e)', () => {
         providerOrderId: 'order_unverified',
         providerPaymentId: 'pay_fake',
         providerSignature: 'bad_signature',
+      })
+      .expect(400);
+  });
+
+  it('blocks unauthorized listing edit/delete (IDOR) and invalid/unauthenticated avatar uploads', async () => {
+    const attackerId = '33333333-3333-4333-8333-333333333333';
+    const listingId = '77777777-7777-4777-8777-777777777777';
+    mockPrisma.user.findFirst.mockResolvedValue({
+      id: attackerId,
+      email: 'attacker@example.com',
+      roles: ['BUYER', 'SELLER'],
+      status: 'ACTIVE',
+      deletedAt: null,
+    });
+    mockPrisma.listing.findFirst.mockResolvedValue({
+      id: listingId,
+      ownerId: '11111111-1111-4111-8111-111111111111',
+      listingType: 'SALE',
+      priceInr: 300,
+      negotiable: false,
+      status: 'AVAILABLE',
+      deletedAt: null,
+    });
+
+    const attackerToken = await jwtService.signAsync(
+      { sub: attackerId, email: 'attacker@example.com', type: 'access' },
+      { secret: secrets.accessSecret, expiresIn: '5m' },
+    );
+
+    await request(app.getHttpServer())
+      .patch(`/api/v1/listings/${listingId}`)
+      .set('Authorization', `Bearer ${attackerToken}`)
+      .send({ title: 'Unauthorized Listing Edit' })
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .delete(`/api/v1/listings/${listingId}`)
+      .set('Authorization', `Bearer ${attackerToken}`)
+      .expect(403);
+
+    await request(app.getHttpServer()).post('/api/v1/me/avatar').expect(401);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/me/avatar')
+      .set('Authorization', `Bearer ${attackerToken}`)
+      .attach('file', Buffer.from('not-an-image'), {
+        filename: '../../evil.exe',
+        contentType: 'image/png',
       })
       .expect(400);
   });

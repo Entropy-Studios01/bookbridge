@@ -25,7 +25,12 @@ describe('AuthService (Argon2id + Refresh Rotation)', () => {
       updateMany: jest.Mock;
     };
     verificationToken: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
-    passwordResetToken: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
+    passwordResetToken: {
+      create: jest.Mock;
+      findFirst: jest.Mock;
+      update: jest.Mock;
+      updateMany: jest.Mock;
+    };
     phoneOtpChallenge: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
     $transaction: jest.Mock;
   };
@@ -56,6 +61,7 @@ describe('AuthService (Argon2id + Refresh Rotation)', () => {
         create: jest.fn(),
         findFirst: jest.fn(),
         update: jest.fn(),
+        updateMany: jest.fn(),
       },
       phoneOtpChallenge: {
         create: jest.fn(),
@@ -266,5 +272,51 @@ describe('AuthService (Argon2id + Refresh Rotation)', () => {
     await expect(
       authService.verifyPhoneOtp('user-1', { phone: '+919876543210', otp: '654321' }),
     ).resolves.toEqual({ message: 'Phone number verified successfully' });
+  });
+
+  it('enforces password reset cooldown, code verification, attempt limits, and single-use consumption', async () => {
+    prisma.user.findFirst.mockResolvedValue({
+      id: 'user-1',
+      email: 'aarav@example.com',
+      profile: { name: 'Aarav' },
+    });
+    prisma.passwordResetToken.findFirst.mockResolvedValueOnce(null);
+    prisma.passwordResetToken.create.mockResolvedValue({ id: 'prt-1' });
+
+    await expect(authService.forgotPassword({ email: 'aarav@example.com' })).resolves.toEqual({
+      message:
+        'If an account exists for that email, password reset instructions have been prepared.',
+    });
+    expect(verificationAdapter.sendPasswordReset).toHaveBeenCalledTimes(1);
+
+    // Within 60s cooldown: returns generic message without dispatching duplicate code
+    prisma.passwordResetToken.findFirst.mockResolvedValueOnce({
+      id: 'prt-1',
+      createdAt: new Date(),
+    });
+    await authService.forgotPassword({ email: 'aarav@example.com' });
+    expect(verificationAdapter.sendPasswordReset).toHaveBeenCalledTimes(1);
+
+    const codeHash = createHash('sha256').update('aarav@example.com:654321').digest('hex');
+    prisma.passwordResetToken.findFirst.mockResolvedValueOnce({ id: 'prt-1', tokenHash: codeHash });
+    await expect(
+      authService.verifyResetCode({ email: 'aarav@example.com', code: '654321' }),
+    ).resolves.toEqual({
+      valid: true,
+      message: 'Reset code verified. Enter your new password.',
+    });
+
+    // Lockout after 5 failed attempts
+    for (let i = 0; i < 5; i++) {
+      prisma.passwordResetToken.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        authService.verifyResetCode({ email: 'aarav@example.com', code: '000000' }),
+      ).rejects.toThrow(BadRequestException);
+    }
+
+    await expect(
+      authService.verifyResetCode({ email: 'aarav@example.com', code: '654321' }),
+    ).rejects.toThrow(HttpException);
+    expect(prisma.passwordResetToken.updateMany).toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { StudentVerificationStatus } from '@prisma/client';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { StudentVerificationStatus, UserRole } from '@prisma/client';
 import { StorageAdapter } from '../common/storage/storage.adapter';
 import { PrismaService } from '../prisma/prisma.service';
 import { StudentVerificationService } from './student-verification.service';
@@ -51,6 +51,18 @@ describe('StudentVerificationService', () => {
 
     it('throws BadRequestException when user already has a PENDING verification request', async () => {
       prisma.studentVerification.findFirst.mockResolvedValue({ id: 'ver-1' });
+
+      await expect(
+        service.submit('user-1', { studentEmail: 'student@iitb.ac.in' }),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.studentVerification.create).not.toHaveBeenCalled();
+    });
+
+    it('throws BadRequestException when user is already APPROVED', async () => {
+      prisma.studentVerification.findFirst.mockResolvedValue({
+        id: 'ver-approved',
+        status: StudentVerificationStatus.APPROVED,
+      });
 
       await expect(
         service.submit('user-1', { studentEmail: 'student@iitb.ac.in' }),
@@ -247,6 +259,50 @@ describe('StudentVerificationService', () => {
           notes: 'Blurry ID card',
         },
       });
+    });
+  });
+
+  describe('access control & redaction', () => {
+    it('redacts internal documentKey from getMine and maps documentUrl to protected endpoint', async () => {
+      prisma.studentVerification.findMany.mockResolvedValue([
+        {
+          id: 'ver-1',
+          userId: 'user-1',
+          collegeId: null,
+          studentEmail: 'a@b.ac.in',
+          enrollmentNumber: null,
+          documentUrl: '/uploads/verifications/secret.jpg',
+          documentKey: 'verifications/secret.jpg',
+          status: StudentVerificationStatus.PENDING,
+          reviewNote: null,
+          verifiedAt: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          college: null,
+        },
+      ]);
+
+      const rows = await service.getMine('user-1');
+      expect(rows[0].documentUrl).toBe('/api/v1/student-verifications/ver-1/document');
+      expect(rows[0].hasDocument).toBe(true);
+      expect((rows[0] as Record<string, unknown>).documentKey).toBeUndefined();
+    });
+
+    it('blocks non-owner non-admin users from accessing verification documents', async () => {
+      prisma.studentVerification.findUnique.mockResolvedValue({
+        id: 'ver-1',
+        userId: 'owner-1',
+        documentKey: 'verifications/id.jpg',
+        documentUrl: '/uploads/verifications/id.jpg',
+      });
+
+      await expect(
+        service.getDocumentForActor('ver-1', {
+          id: 'other-user',
+          email: 'other@example.com',
+          roles: [UserRole.BUYER],
+        }),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 });

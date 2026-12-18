@@ -100,6 +100,36 @@ describe('ListingsService', () => {
         { title: 'Hacked Title' },
       ),
     ).rejects.toThrow(ForbiddenException);
+
+    await expect(
+      service.remove('listing-1', {
+        id: 'attacker-2',
+        email: 'a@b.com',
+        roles: [UserRole.BUYER, UserRole.SELLER],
+      }),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('allows owner to soft-delete own listing cleanly', async () => {
+    prisma.listing.findFirst.mockResolvedValue({
+      id: 'listing-1',
+      ownerId: 'owner-1',
+    });
+    prisma.listing.update.mockResolvedValue({ id: 'listing-1' });
+
+    const res = await service.remove('listing-1', {
+      id: 'owner-1',
+      email: 'owner@b.com',
+      roles: [UserRole.BUYER, UserRole.SELLER],
+    });
+    expect(res.message).toContain('deleted');
+    expect(prisma.listing.update).toHaveBeenCalledWith({
+      where: { id: 'listing-1' },
+      data: {
+        status: ListingStatus.REMOVED,
+        deletedAt: expect.any(Date),
+      },
+    });
   });
 
   it('rejects discovery queries where minPrice > maxPrice', async () => {

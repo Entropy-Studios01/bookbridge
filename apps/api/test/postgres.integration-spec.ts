@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { UserRole } from '@prisma/client';
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as request from 'supertest';
@@ -364,6 +365,164 @@ describe('BOOKBRIDGE Real PostgreSQL Integration Suite', () => {
     expect(analyticsRes.body.users.studentVerified).toBe(1);
     expect(analyticsRes.body.colleges.totalColleges).toBe(1);
     expect(analyticsRes.body.moderation.totalAuditLogs).toBe(2);
+  }, 30000);
+
+  it('executes Stage K profile edit/avatar, listing edit/delete authorization, student ID document upload/security, and password reset against PostgreSQL', async () => {
+    const ownerReg = await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        name: 'StageK Owner',
+        email: 'stagek.owner@example.com',
+        password: 'Password123',
+        city: 'Jaipur',
+        state: 'Rajasthan',
+      })
+      .expect(201);
+    const ownerToken = ownerReg.body.accessToken as string;
+
+    const otherReg = await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        name: 'StageK Other',
+        email: 'stagek.other@example.com',
+        password: 'Password123',
+      })
+      .expect(201);
+    const otherToken = otherReg.body.accessToken as string;
+
+    // 1. Profile edit + avatar upload
+    const updatedProfile = await request(app.getHttpServer())
+      .patch('/api/v1/me/profile')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ name: 'StageK Updated', city: 'Pune', state: 'Maharashtra', bio: 'CSE student' })
+      .expect(200);
+    expect(updatedProfile.body.name).toBe('StageK Updated');
+    expect(updatedProfile.body.city).toBe('Pune');
+
+    const pngStub = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const avatarRes = await request(app.getHttpServer())
+      .post('/api/v1/me/avatar')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .attach('file', pngStub, { filename: 'avatar.png', contentType: 'image/png' })
+      .expect(201);
+    expect(avatarRes.body.avatarUrl).toMatch(/^\/uploads\/avatars\/.+\.png$/);
+
+    // 2. Listing create -> owner edit -> non-owner blocked -> owner delete
+    const createdListing = await request(app.getHttpServer())
+      .post('/api/v1/listings')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        listingType: 'SALE',
+        title: 'Stage K Operating Systems',
+        author: 'Silberschatz',
+        subject: 'Computer Science',
+        description: 'Clean textbook with minimal notes for OS.',
+        condition: 'VERY_GOOD',
+        priceInr: 400,
+        city: 'Pune',
+        state: 'Maharashtra',
+      })
+      .expect(201);
+    const listingId = createdListing.body.id as string;
+
+    await request(app.getHttpServer())
+      .patch(`/api/v1/listings/${listingId}`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ title: 'Unauthorized Edit' })
+      .expect(403);
+
+    const edited = await request(app.getHttpServer())
+      .patch(`/api/v1/listings/${listingId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ title: 'Stage K Operating Systems 10th Ed', priceInr: 450 })
+      .expect(200);
+    expect(edited.body.priceInr).toBe(450);
+
+    await request(app.getHttpServer())
+      .delete(`/api/v1/listings/${listingId}`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .delete(`/api/v1/listings/${listingId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+
+    await request(app.getHttpServer()).get(`/api/v1/listings/${listingId}`).expect(404);
+
+    // 3. Student verification multipart ID upload + private document access control
+    const verifUpload = await request(app.getHttpServer())
+      .post('/api/v1/me/student-verification')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .field('enrollmentNumber', 'SK-2026-099')
+      .attach('file', pngStub, { filename: 'student-id.png', contentType: 'image/png' })
+      .expect(201);
+
+    const mineRes = await request(app.getHttpServer())
+      .get('/api/v1/me/student-verification')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+    expect(mineRes.body[0].hasDocument).toBe(true);
+    expect(mineRes.body[0].documentKey).toBeUndefined();
+
+    // Non-owner blocked from viewing document (403); owner allowed (200)
+    await request(app.getHttpServer())
+      .get(`/api/v1/student-verifications/${verifUpload.body.id}/document`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/student-verifications/${verifUpload.body.id}/document`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+
+    // 4. Forgot password + verify code + reset password + login with new password
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/forgot-password')
+      .send({ email: 'stagek.owner@example.com' })
+      .expect(200);
+
+    // Insert deterministic known reset token hash for live DB E2E verification
+    const knownCode = '654321';
+    const knownHash = createHash('sha256')
+      .update(`stagek.owner@example.com:${knownCode}`)
+      .digest('hex');
+    await prisma.passwordResetToken.updateMany({
+      where: { userId: ownerReg.body.user.id, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    await prisma.passwordResetToken.create({
+      data: {
+        userId: ownerReg.body.user.id,
+        tokenHash: knownHash,
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      },
+    });
+
+    const verifyCodeRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/reset-password/verify-code')
+      .send({ email: 'stagek.owner@example.com', code: knownCode })
+      .expect(200);
+    expect(verifyCodeRes.body.valid).toBe(true);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/reset-password')
+      .send({
+        email: 'stagek.owner@example.com',
+        code: knownCode,
+        newPassword: 'UpdatedPass#2026',
+      })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ email: 'stagek.owner@example.com', password: 'Password123' })
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ email: 'stagek.owner@example.com', password: 'UpdatedPass#2026' })
+      .expect(200);
   }, 30000);
 });
 

@@ -29,6 +29,8 @@ import {
   ResetPasswordDto,
   VerifyEmailDto,
   VerifyPhoneOtpDto,
+  VerifyResetCodeDto,
+  VerifyResetCodeResponseDto,
 } from './dto/auth.dto';
 import { SMS_PROVIDER_ADAPTER, SmsProviderAdapter } from './sms/sms-provider.adapter';
 import {
@@ -56,6 +58,8 @@ const ARGON2_OPTIONS = {
 
 @Injectable()
 export class AuthService {
+  private readonly resetAttemptTracker = new Map<string, { attempts: number; resetAt: number }>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
@@ -459,26 +463,52 @@ export class AuthService {
 
   async forgotPassword(dto: ForgotPasswordDto): Promise<MessageResponseDto> {
     const email = dto.email.trim().toLowerCase();
+    const cooldownSeconds =
+      Number(this.configService.get<number>('OTP_RESEND_COOLDOWN_SECONDS', 60)) || 60;
+
     const user = await this.prisma.user.findFirst({
       where: { email, status: UserStatus.ACTIVE, deletedAt: null },
       include: { profile: true },
     });
 
     if (user) {
-      const code = randomInt(100000, 1000000).toString();
-      await this.prisma.passwordResetToken.create({
-        data: {
-          userId: user.id,
-          tokenHash: this.hashToken(`${email}:${code}`),
-          expiresAt: new Date(Date.now() + VERIFICATION_TTL_MS),
-        },
-      });
+      const latestToken =
+        typeof this.prisma.passwordResetToken.findFirst === 'function'
+          ? await this.prisma.passwordResetToken.findFirst({
+              where: { userId: user.id, usedAt: null },
+              orderBy: { createdAt: 'desc' },
+              select: { id: true, createdAt: true },
+            })
+          : null;
 
-      await this.verificationAdapter.sendPasswordReset({
-        email: user.email,
-        name: user.profile?.name ?? 'Reader',
-        code,
-      });
+      const withinCooldown =
+        latestToken && (Date.now() - latestToken.createdAt.getTime()) / 1000 < cooldownSeconds;
+
+      if (!withinCooldown) {
+        if (typeof this.prisma.passwordResetToken.updateMany === 'function') {
+          await this.prisma.passwordResetToken.updateMany({
+            where: { userId: user.id, usedAt: null },
+            data: { usedAt: new Date() },
+          });
+        }
+
+        const code = randomInt(100000, 1000000).toString();
+        await this.prisma.passwordResetToken.create({
+          data: {
+            userId: user.id,
+            tokenHash: this.hashToken(`${email}:${code}`),
+            expiresAt: new Date(Date.now() + VERIFICATION_TTL_MS),
+          },
+        });
+
+        this.resetAttemptTracker.delete(email);
+
+        await this.verificationAdapter.sendPasswordReset({
+          email: user.email,
+          name: user.profile?.name ?? 'Reader',
+          code,
+        });
+      }
     }
 
     return {
@@ -487,50 +517,141 @@ export class AuthService {
     };
   }
 
+  async verifyResetCode(dto: VerifyResetCodeDto): Promise<VerifyResetCodeResponseDto> {
+    const email = dto.email.trim().toLowerCase();
+    this.assertResetAttemptsRemaining(email);
+
+    const user = await this.prisma.user.findFirst({
+      where: { email, status: UserStatus.ACTIVE, deletedAt: null },
+      select: { id: true },
+    });
+
+    if (!user) {
+      await this.recordFailedResetAttempt(email);
+      throw new BadRequestException('Invalid or expired password reset code');
+    }
+
+    const tokenHash = this.hashToken(`${email}:${dto.code.trim()}`);
+    const token = await this.prisma.passwordResetToken.findFirst({
+      where: {
+        userId: user.id,
+        tokenHash,
+        usedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      select: { id: true },
+    });
+
+    if (!token) {
+      await this.recordFailedResetAttempt(email, user.id);
+      throw new BadRequestException('Invalid or expired password reset code');
+    }
+
+    return {
+      valid: true,
+      message: 'Reset code verified. Enter your new password.',
+    };
+  }
+
   async resetPassword(dto: ResetPasswordDto): Promise<MessageResponseDto> {
     const email = dto.email.trim().toLowerCase();
+    this.assertResetAttemptsRemaining(email);
+
     const user = await this.prisma.user.findFirst({
       where: { email, status: UserStatus.ACTIVE, deletedAt: null },
     });
 
     if (!user) {
+      await this.recordFailedResetAttempt(email);
       throw new BadRequestException('Invalid or expired password reset code');
     }
 
-    const tokenHash = this.hashToken(`${email}:${dto.code}`);
+    const tokenHash = this.hashToken(`${email}:${dto.code.trim()}`);
     const newPasswordHash = await argon2.hash(dto.newPassword, ARGON2_OPTIONS);
 
-    await this.prisma.$transaction(async (tx) => {
-      const token = await tx.passwordResetToken.findFirst({
-        where: {
-          userId: user.id,
-          tokenHash,
-          usedAt: null,
-          expiresAt: { gt: new Date() },
-        },
-      });
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const token = await tx.passwordResetToken.findFirst({
+          where: {
+            userId: user.id,
+            tokenHash,
+            usedAt: null,
+            expiresAt: { gt: new Date() },
+          },
+        });
 
-      if (!token) {
-        throw new BadRequestException('Invalid or expired password reset code');
+        if (!token) {
+          throw new BadRequestException('Invalid or expired password reset code');
+        }
+
+        await tx.passwordResetToken.update({
+          where: { id: token.id },
+          data: { usedAt: new Date() },
+        });
+
+        await tx.user.update({
+          where: { id: user.id },
+          data: { passwordHash: newPasswordHash },
+        });
+
+        await tx.refreshToken.updateMany({
+          where: { userId: user.id, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      });
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        await this.recordFailedResetAttempt(email, user.id);
       }
+      throw error;
+    }
 
-      await tx.passwordResetToken.update({
-        where: { id: token.id },
-        data: { usedAt: new Date() },
-      });
+    this.resetAttemptTracker.delete(email);
+    return { message: 'Password updated successfully' };
+  }
 
-      await tx.user.update({
-        where: { id: user.id },
-        data: { passwordHash: newPasswordHash },
-      });
+  private assertResetAttemptsRemaining(email: string): void {
+    const maxAttempts = Number(this.configService.get<number>('OTP_MAX_ATTEMPTS', 5)) || 5;
+    const entry = this.resetAttemptTracker.get(email);
+    if (!entry) return;
+    if (Date.now() > entry.resetAt) {
+      this.resetAttemptTracker.delete(email);
+      return;
+    }
+    if (entry.attempts >= maxAttempts) {
+      throw new HttpException(
+        'Too many invalid reset code attempts. Please request a new reset code.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+  }
 
-      await tx.refreshToken.updateMany({
-        where: { userId: user.id, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
+  private async recordFailedResetAttempt(email: string, userId?: string): Promise<void> {
+    const maxAttempts = Number(this.configService.get<number>('OTP_MAX_ATTEMPTS', 5)) || 5;
+    const now = Date.now();
+    const current = this.resetAttemptTracker.get(email);
+    const nextAttempts = current && now <= current.resetAt ? current.attempts + 1 : 1;
+    this.resetAttemptTracker.set(email, {
+      attempts: nextAttempts,
+      resetAt: current && now <= current.resetAt ? current.resetAt : now + VERIFICATION_TTL_MS,
     });
 
-    return { message: 'Password updated successfully' };
+    if (this.resetAttemptTracker.size > 1000) {
+      for (const [key, val] of this.resetAttemptTracker.entries()) {
+        if (now > val.resetAt) this.resetAttemptTracker.delete(key);
+      }
+    }
+
+    if (
+      nextAttempts >= maxAttempts &&
+      userId &&
+      typeof this.prisma.passwordResetToken.updateMany === 'function'
+    ) {
+      await this.prisma.passwordResetToken.updateMany({
+        where: { userId, usedAt: null },
+        data: { usedAt: new Date() },
+      });
+    }
   }
 
   private async issueTokenPair(user: {

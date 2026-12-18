@@ -25,6 +25,8 @@ import {
   ResetPasswordDto,
   VerifyEmailDto,
   VerifyPhoneOtpDto,
+  VerifyResetCodeDto,
+  VerifyResetCodeResponseDto,
 } from './dto/auth.dto';
 
 const REFRESH_COOKIE_NAME = 'bb_refresh_token';
@@ -139,6 +141,15 @@ export class AuthController {
   @ApiOkResponse({ type: MessageResponseDto })
   forgotPassword(@Body() dto: ForgotPasswordDto): Promise<MessageResponseDto> {
     return this.authService.forgotPassword(dto);
+  }
+
+  @Post('reset-password/verify-code')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiOperation({ summary: 'Validate password reset 6-digit code without consuming it' })
+  @ApiOkResponse({ type: VerifyResetCodeResponseDto })
+  verifyResetCode(@Body() dto: VerifyResetCodeDto): Promise<VerifyResetCodeResponseDto> {
+    return this.authService.verifyResetCode(dto);
   }
 
   @Post('reset-password')
