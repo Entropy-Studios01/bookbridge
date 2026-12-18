@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
@@ -9,6 +10,26 @@ class ApiException implements Exception {
 
   @override
   String toString() => message;
+}
+
+class ListingImageModel {
+  const ListingImageModel({
+    required this.id,
+    required this.imageUrl,
+    this.sortOrder = 0,
+  });
+
+  factory ListingImageModel.fromJson(Map<String, dynamic> json) {
+    return ListingImageModel(
+      id: json['id']?.toString() ?? '',
+      imageUrl: json['imageUrl']?.toString() ?? '',
+      sortOrder: json['sortOrder'] is num ? (json['sortOrder'] as num).toInt() : 0,
+    );
+  }
+
+  final String id;
+  final String imageUrl;
+  final int sortOrder;
 }
 
 class ListingModel {
@@ -30,16 +51,24 @@ class ListingModel {
     required this.ownerName,
     required this.ownerVerified,
     this.priceInr,
+    this.quantity = 1,
     this.language = 'English',
+    this.publisher,
     this.edition,
     this.isbn,
+    this.courseOrExam,
     this.wantedExchangeNotes,
+    this.images = const [],
     this.imageUrls = const [],
   });
 
   factory ListingModel.fromJson(Map<String, dynamic> json) {
     final owner = (json['owner'] as Map<String, dynamic>?) ?? {};
-    final images = (json['images'] as List<dynamic>?) ?? [];
+    final rawImages = (json['images'] as List<dynamic>?) ?? [];
+    final parsedImages = rawImages
+        .map((e) => ListingImageModel.fromJson(e as Map<String, dynamic>))
+        .where((img) => img.imageUrl.isNotEmpty)
+        .toList();
     return ListingModel(
       id: json['id']?.toString() ?? '',
       listingType: json['listingType']?.toString() ?? 'SALE',
@@ -53,19 +82,20 @@ class ListingModel {
       state: json['state']?.toString() ?? '',
       priceInr: json['priceInr'] is num ? (json['priceInr'] as num).toInt() : null,
       negotiable: json['negotiable'] == true,
+      quantity: json['quantity'] is num ? (json['quantity'] as num).toInt() : 1,
       pickupAvailable: json['pickupAvailable'] != false,
       shippingAvailable: json['shippingAvailable'] == true,
       language: json['language']?.toString() ?? 'English',
+      publisher: json['publisher']?.toString(),
       edition: json['edition']?.toString(),
       isbn: json['isbn']?.toString(),
+      courseOrExam: json['courseOrExam']?.toString(),
       wantedExchangeNotes: json['wantedExchangeNotes']?.toString(),
       ownerId: owner['id']?.toString() ?? '',
       ownerName: owner['name']?.toString() ?? 'Reader',
       ownerVerified: owner['emailVerified'] == true,
-      imageUrls: images
-          .map((e) => (e as Map<String, dynamic>)['imageUrl']?.toString() ?? '')
-          .where((u) => u.isNotEmpty)
-          .toList(),
+      images: parsedImages,
+      imageUrls: parsedImages.map((e) => e.imageUrl).toList(),
     );
   }
 
@@ -81,15 +111,19 @@ class ListingModel {
   final String state;
   final int? priceInr;
   final bool negotiable;
+  final int quantity;
   final bool pickupAvailable;
   final bool shippingAvailable;
   final String language;
+  final String? publisher;
   final String? edition;
   final String? isbn;
+  final String? courseOrExam;
   final String? wantedExchangeNotes;
   final String ownerId;
   final String ownerName;
   final bool ownerVerified;
+  final List<ListingImageModel> images;
   final List<String> imageUrls;
 }
 
@@ -99,19 +133,32 @@ class UserSummaryModel {
     required this.name,
     required this.email,
     required this.roles,
+    this.bio,
+    this.avatarUrl,
+    this.preferredLanguage = 'en',
+    this.interests = const [],
     this.city,
     this.state,
+    this.emailVerified = false,
+    this.phoneVerified = false,
   });
 
   factory UserSummaryModel.fromJson(Map<String, dynamic> json) {
     final rawRoles = (json['roles'] as List<dynamic>?) ?? const ['BUYER'];
+    final rawInterests = (json['interests'] as List<dynamic>?) ?? const [];
     return UserSummaryModel(
       id: json['id']?.toString() ?? '',
       name: json['name']?.toString() ?? '',
       email: json['email']?.toString() ?? '',
       roles: rawRoles.map((r) => r.toString()).toList(),
+      bio: json['bio']?.toString(),
+      avatarUrl: json['avatarUrl']?.toString(),
+      preferredLanguage: json['preferredLanguage']?.toString() ?? 'en',
+      interests: rawInterests.map((e) => e.toString()).toList(),
       city: json['city']?.toString(),
       state: json['state']?.toString(),
+      emailVerified: json['emailVerified'] == true,
+      phoneVerified: json['phoneVerified'] == true,
     );
   }
 
@@ -119,8 +166,14 @@ class UserSummaryModel {
   final String name;
   final String email;
   final List<String> roles;
+  final String? bio;
+  final String? avatarUrl;
+  final String preferredLanguage;
+  final List<String> interests;
   final String? city;
   final String? state;
+  final bool emailVerified;
+  final bool phoneVerified;
 }
 
 class BookBridgeApiClient {
@@ -341,6 +394,123 @@ class BookBridgeApiClient {
     );
   }
 
+  Future<Map<String, dynamic>> updateMyProfile(
+    String accessToken,
+    Map<String, dynamic> payload,
+  ) {
+    return _sendJson(
+      'PATCH',
+      Uri.parse('${AppConfig.apiBaseUrl}/me/profile'),
+      token: accessToken,
+      body: payload,
+    );
+  }
+
+  Future<Map<String, dynamic>> uploadMyAvatar(
+    String accessToken, {
+    required List<int> bytes,
+    required String filename,
+  }) async {
+    return _sendMultipart(
+      Uri.parse('${AppConfig.apiBaseUrl}/me/avatar'),
+      token: accessToken,
+      fileBytes: bytes,
+      filename: filename,
+    );
+  }
+
+  Future<List<ListingModel>> getMyListings(String accessToken) async {
+    final rows = await _sendJsonList(
+      Uri.parse('${AppConfig.apiBaseUrl}/me/listings'),
+      token: accessToken,
+    );
+    return rows.map((e) => ListingModel.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<ListingModel> updateListing(
+    String accessToken,
+    String listingId,
+    Map<String, dynamic> payload,
+  ) async {
+    final data = await _sendJson(
+      'PATCH',
+      Uri.parse('${AppConfig.apiBaseUrl}/listings/$listingId'),
+      token: accessToken,
+      body: payload,
+    );
+    return ListingModel.fromJson(data);
+  }
+
+  Future<void> deleteListing(String accessToken, String listingId) async {
+    await _sendJson(
+      'DELETE',
+      Uri.parse('${AppConfig.apiBaseUrl}/listings/$listingId'),
+      token: accessToken,
+    );
+  }
+
+  Future<ListingImageModel> uploadListingImage(
+    String accessToken,
+    String listingId, {
+    required List<int> bytes,
+    required String filename,
+  }) async {
+    final data = await _sendMultipart(
+      Uri.parse('${AppConfig.apiBaseUrl}/listings/$listingId/images'),
+      token: accessToken,
+      fileBytes: bytes,
+      filename: filename,
+    );
+    return ListingImageModel.fromJson(data);
+  }
+
+  Future<void> removeListingImage(
+    String accessToken,
+    String listingId,
+    String imageId,
+  ) async {
+    await _sendJson(
+      'DELETE',
+      Uri.parse('${AppConfig.apiBaseUrl}/listings/$listingId/images/$imageId'),
+      token: accessToken,
+    );
+  }
+
+  Future<Map<String, dynamic>> forgotPassword(String email) {
+    return _sendJson(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/auth/forgot-password'),
+      body: {'email': email.trim()},
+    );
+  }
+
+  Future<Map<String, dynamic>> verifyResetCode({
+    required String email,
+    required String code,
+  }) {
+    return _sendJson(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/auth/reset-password/verify-code'),
+      body: {'email': email.trim(), 'code': code.trim()},
+    );
+  }
+
+  Future<Map<String, dynamic>> resetPassword({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) {
+    return _sendJson(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/auth/reset-password'),
+      body: {
+        'email': email.trim(),
+        'code': code.trim(),
+        'newPassword': newPassword,
+      },
+    );
+  }
+
   Future<void> logout(String accessToken, String refreshToken) async {
     await _sendJson(
       'POST',
@@ -387,14 +557,10 @@ class BookBridgeApiClient {
   }
 
   Future<List<dynamic>> getMyStudentVerifications(String accessToken) async {
-    final uri = Uri.parse('${AppConfig.apiBaseUrl}/me/student-verification');
-    final res = await http
-        .get(uri, headers: {'Authorization': 'Bearer $accessToken'})
-        .timeout(const Duration(seconds: 8));
-    if (res.statusCode >= 400) {
-      throw _parseError(res);
-    }
-    return jsonDecode(res.body) as List<dynamic>;
+    return _sendJsonList(
+      Uri.parse('${AppConfig.apiBaseUrl}/me/student-verification'),
+      token: accessToken,
+    );
   }
 
   Future<Map<String, dynamic>> submitStudentVerification(
@@ -402,19 +568,45 @@ class BookBridgeApiClient {
     String? collegeId,
     String? studentEmail,
     String? enrollmentNumber,
+    List<int>? fileBytes,
+    String? fileName,
+    void Function(double progress)? onProgress,
   }) {
-    return _sendJson(
-      'POST',
+    final fields = <String, String>{
+      if (collegeId != null && collegeId.isNotEmpty) 'collegeId': collegeId,
+      if (studentEmail != null && studentEmail.trim().isNotEmpty)
+        'studentEmail': studentEmail.trim(),
+      if (enrollmentNumber != null && enrollmentNumber.trim().isNotEmpty)
+        'enrollmentNumber': enrollmentNumber.trim(),
+    };
+    return _sendMultipart(
       Uri.parse('${AppConfig.apiBaseUrl}/me/student-verification'),
       token: accessToken,
-      body: {
-        if (collegeId != null && collegeId.isNotEmpty) 'collegeId': collegeId,
-        if (studentEmail != null && studentEmail.trim().isNotEmpty)
-          'studentEmail': studentEmail.trim(),
-        if (enrollmentNumber != null && enrollmentNumber.trim().isNotEmpty)
-          'enrollmentNumber': enrollmentNumber.trim(),
-      },
+      fields: fields,
+      fileBytes: fileBytes,
+      filename: fileName,
+      onProgress: onProgress,
     );
+  }
+
+  Future<List<int>> fetchProtectedBytes(String accessToken, String pathOrUrl) async {
+    final resolved = AppConfig.resolveMediaUrl(pathOrUrl);
+    if (resolved == null) {
+      throw ApiException('Invalid document URL');
+    }
+    late http.Response res;
+    try {
+      res = await _client
+          .get(Uri.parse(resolved), headers: {'Authorization': 'Bearer $accessToken'})
+          .timeout(const Duration(seconds: 12));
+    } catch (err) {
+      if (err is ApiException) rethrow;
+      throw ApiException('Unable to reach API at ${AppConfig.apiBaseUrl}');
+    }
+    if (res.statusCode >= 400) {
+      throw _parseError(res);
+    }
+    return res.bodyBytes;
   }
 
   Future<List<ListingModel>> getRecommendations({String? accessToken, int limit = 6}) async {
@@ -529,6 +721,61 @@ class BookBridgeApiClient {
       throw _parseError(res);
     }
     return jsonDecode(res.body) as List<dynamic>;
+  }
+
+  Future<List<dynamic>> _sendJsonList(
+    Uri uri, {
+    String? token,
+  }) async {
+    final headers = <String, String>{
+      if (token != null) 'Authorization': 'Bearer $token',
+    };
+    late http.Response res;
+    try {
+      res = await _client.get(uri, headers: headers).timeout(const Duration(seconds: 8));
+    } catch (err) {
+      if (err is ApiException) rethrow;
+      throw ApiException('Unable to reach API at ${AppConfig.apiBaseUrl}');
+    }
+    if (res.statusCode >= 400) {
+      throw _parseError(res);
+    }
+    return jsonDecode(res.body) as List<dynamic>;
+  }
+
+  Future<Map<String, dynamic>> _sendMultipart(
+    Uri uri, {
+    required String token,
+    Map<String, String> fields = const {},
+    List<int>? fileBytes,
+    String? filename,
+    void Function(double progress)? onProgress,
+  }) async {
+    final req = http.MultipartRequest('POST', uri);
+    req.headers['Authorization'] = 'Bearer $token';
+    req.fields.addAll(fields);
+    if (fileBytes != null) {
+      final safeName = (filename == null || filename.trim().isEmpty) ? 'upload.jpg' : filename.trim();
+      req.files.add(http.MultipartFile.fromBytes('file', fileBytes, filename: safeName));
+    }
+
+    onProgress?.call(0.15);
+    late http.StreamedResponse streamed;
+    try {
+      streamed = await _client.send(req).timeout(const Duration(seconds: 25));
+      onProgress?.call(0.75);
+    } catch (err) {
+      if (err is ApiException) rethrow;
+      throw ApiException('Network interruption while uploading. Please try again.');
+    }
+
+    final res = await http.Response.fromStream(streamed);
+    onProgress?.call(1.0);
+
+    if (res.statusCode >= 400) {
+      throw _parseError(res);
+    }
+    return jsonDecode(res.body) as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>> _sendJson(

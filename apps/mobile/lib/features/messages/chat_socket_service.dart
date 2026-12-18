@@ -8,6 +8,7 @@ class ChatSocketService {
   io.Socket? _socket;
   String? _activeToken;
   final Set<String> _seenMessageIds = {};
+  final Set<String> _joinedConversations = {};
   final _statusController = StreamController<ChatSocketStatus>.broadcast();
   final _messageController = StreamController<Map<String, dynamic>>.broadcast();
 
@@ -35,12 +36,17 @@ class ChatSocketService {
           .setTransports(['websocket', 'polling'])
           .setAuth({'token': accessToken})
           .enableReconnection()
-          .setReconnectionAttempts(5)
+          .setReconnectionAttempts(20)
           .disableAutoConnect()
           .build(),
     );
 
-    socket.onConnect((_) => _setStatus(ChatSocketStatus.connected));
+    socket.onConnect((_) {
+      _setStatus(ChatSocketStatus.connected);
+      for (final convId in _joinedConversations) {
+        socket.emit('conversation:join', {'conversationId': convId});
+      }
+    });
     socket.onDisconnect((_) => _setStatus(ChatSocketStatus.disconnected));
     socket.onReconnectAttempt((_) => _setStatus(ChatSocketStatus.reconnecting));
     socket.onConnectError((_) => _setStatus(ChatSocketStatus.disconnected));
@@ -63,9 +69,15 @@ class ChatSocketService {
   }
 
   void joinConversation(String conversationId) {
+    if (conversationId.isEmpty) return;
+    _joinedConversations.add(conversationId);
     if (_socket?.connected == true) {
       _socket!.emit('conversation:join', {'conversationId': conversationId});
     }
+  }
+
+  void leaveConversation(String conversationId) {
+    _joinedConversations.remove(conversationId);
   }
 
   void markRead(String conversationId) {
@@ -122,6 +134,7 @@ class ChatSocketService {
     _socket = null;
     _activeToken = null;
     _seenMessageIds.clear();
+    _joinedConversations.clear();
     _setStatus(ChatSocketStatus.disconnected);
   }
 

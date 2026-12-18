@@ -177,6 +177,21 @@ class AuthNotifier extends Notifier<AuthSessionState> {
     }
   }
 
+  void updateProfileState(Map<String, dynamic> profileJson) {
+    if (state.accessToken == null) return;
+    state = AuthSessionState(
+      accessToken: state.accessToken,
+      refreshToken: state.refreshToken,
+      user: UserSummaryModel.fromJson(profileJson),
+    );
+  }
+
+  Future<void> refreshProfile() async {
+    if (!state.isAuthenticated) return;
+    final profile = await runAuthorized((token) => _api.getMyProfile(token));
+    updateProfileState(profile);
+  }
+
   Future<void> logout() async {
     final access = state.accessToken;
     final refresh = state.refreshToken;

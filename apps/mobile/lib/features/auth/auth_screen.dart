@@ -71,7 +71,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                     ButtonSegment(value: true, label: Text('Register')),
                   ],
                   selected: {_isRegister},
-                  onSelectionChanged: (val) => setState(() => _isRegister = val.first),
+                  onSelectionChanged: (val) => setState(() {
+                    _isRegister = val.first;
+                    _formKey.currentState?.reset();
+                  }),
                 ),
                 const SizedBox(height: 18),
                 if (authState.error != null) ...[
@@ -80,6 +83,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                 ],
                 if (_isRegister) ...[
                   TextFormField(
+                    key: const ValueKey('auth_name_field'),
                     controller: _nameController,
                     decoration: const InputDecoration(
                       labelText: 'Full Name',
@@ -91,6 +95,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                   const SizedBox(height: 14),
                 ],
                 TextFormField(
+                  key: const ValueKey('auth_email_field'),
                   controller: _emailController,
                   keyboardType: TextInputType.emailAddress,
                   decoration: const InputDecoration(
@@ -102,6 +107,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
+                  key: const ValueKey('auth_password_field'),
                   controller: _passwordController,
                   obscureText: _obscurePassword,
                   decoration: InputDecoration(
@@ -116,7 +122,24 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                       ? 'Password must be at least 8 characters'
                       : null,
                 ),
-                const SizedBox(height: 20),
+                if (!_isRegister) ...[
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      key: const ValueKey('forgot_password_link'),
+                      onPressed: () {
+                        final email = _emailController.text.trim();
+                        final uri = email.isNotEmpty
+                            ? Uri(path: '/forgot-password', queryParameters: {'email': email})
+                            : Uri(path: '/forgot-password');
+                        context.push(uri.toString());
+                      },
+                      child: const Text('Forgot Password?'),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
                 FilledButton(
                   onPressed: authState.isLoading ? null : _submit,
                   child: Padding(

@@ -109,22 +109,22 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
     }
     if (_listing == null) return;
     final reasonController = TextEditingController(text: 'Misleading condition or description');
-    final submitted = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Report Listing'),
-        content: TextField(
-          controller: reasonController,
-          decoration: const InputDecoration(labelText: 'Reason'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Submit')),
-        ],
-      ),
-    );
-    if (submitted != true) return;
     try {
+      final submitted = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Report Listing'),
+          content: TextField(
+            controller: reasonController,
+            decoration: const InputDecoration(labelText: 'Reason'),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Submit')),
+          ],
+        ),
+      );
+      if (submitted != true) return;
       await ref.read(apiClientProvider).submitReport(
             auth.accessToken!,
             targetType: 'LISTING',
@@ -140,6 +140,8 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err.toString())));
       }
+    } finally {
+      reasonController.dispose();
     }
   }
 
@@ -164,13 +166,72 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
     }
   }
 
+  Future<void> _deleteOwnedListing() async {
+    final auth = ref.read(authSessionProvider);
+    if (!auth.isAuthenticated || _listing == null || _submitting) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Listing?'),
+        content: Text('Are you sure you want to remove "${_listing!.title}"?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB91C1C)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _submitting = true);
+    try {
+      final listingId = _listing!.id;
+      await ref
+          .read(authSessionProvider.notifier)
+          .runAuthorized((token) => ref.read(apiClientProvider).deleteListing(token, listingId));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Listing deleted successfully')),
+      );
+      context.pop(true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final auth = ref.watch(authSessionProvider);
+    final isOwner = auth.isAuthenticated &&
+        _listing != null &&
+        auth.user?.id == _listing!.ownerId;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Book Details'),
         actions: [
-          if (_listing != null) ...[
+          if (_listing != null && isOwner) ...[
+            IconButton(
+              icon: const Icon(Icons.edit_outlined),
+              tooltip: 'Edit listing',
+              onPressed: () async {
+                final updated = await context.push<bool>('/listings/${_listing!.id}/edit');
+                if (updated == true && mounted) _load();
+              },
+            ),
+            IconButton(
+              icon: const Icon(Icons.delete_outline),
+              tooltip: 'Delete listing',
+              onPressed: _submitting ? null : _deleteOwnedListing,
+            ),
+          ] else if (_listing != null) ...[
             IconButton(
               icon: const Icon(Icons.bookmark_add_outlined),
               tooltip: 'Save to wishlist',
@@ -281,34 +342,68 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    if (_listing!.listingType == 'SALE') ...[
+                    if (isOwner) ...[
                       const BookBridgeNoticeBanner(
-                        message:
-                            'Online payments are deferred; coordinate safe campus pickup or direct handover with the seller.',
+                        message: 'You own this listing. Edit details, photos, or remove it below.',
                       ),
                       const SizedBox(height: 12),
-                    ],
-                    FilledButton(
-                      onPressed: _submitting ? null : _sendRequest,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        child: Text(
-                          _submitting
-                              ? 'Sending...'
-                              : _listing!.listingType == 'DONATION'
-                                  ? 'Request Donated Book'
-                                  : _listing!.listingType == 'EXCHANGE'
-                                      ? 'Message to Propose Exchange'
-                                      : 'Send Purchase Request',
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: () async {
+                                final updated = await context.push<bool>(
+                                  '/listings/${_listing!.id}/edit',
+                                );
+                                if (updated == true && mounted) _load();
+                              },
+                              icon: const Icon(Icons.edit_outlined),
+                              label: const Text('Edit Listing'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFFB91C1C),
+                              ),
+                              onPressed: _submitting ? null : _deleteOwnedListing,
+                              icon: const Icon(Icons.delete_outline),
+                              label: Text(_submitting ? 'Deleting...' : 'Delete'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ] else ...[
+                      if (_listing!.listingType == 'SALE') ...[
+                        const BookBridgeNoticeBanner(
+                          message:
+                              'Online payments are deferred; coordinate safe campus pickup or direct handover with the seller.',
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      FilledButton(
+                        onPressed: _submitting ? null : _sendRequest,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          child: Text(
+                            _submitting
+                                ? 'Sending...'
+                                : _listing!.listingType == 'DONATION'
+                                    ? 'Request Donated Book'
+                                    : _listing!.listingType == 'EXCHANGE'
+                                        ? 'Message to Propose Exchange'
+                                        : 'Send Purchase Request',
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: _startChat,
-                      icon: const Icon(Icons.chat_bubble_outline),
-                      label: const Text('Chat Privately with Owner'),
-                    ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: _startChat,
+                        icon: const Icon(Icons.chat_bubble_outline),
+                        label: const Text('Chat Privately with Owner'),
+                      ),
+                    ],
                   ],
                 ),
     );

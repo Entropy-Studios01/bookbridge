@@ -13,25 +13,80 @@ final chatSocketServiceProvider = Provider<ChatSocketService>((ref) {
   return service;
 });
 
-class MessagesScreen extends ConsumerWidget {
+class MessagesScreen extends ConsumerStatefulWidget {
   const MessagesScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MessagesScreen> createState() => _MessagesScreenState();
+}
+
+class _MessagesScreenState extends ConsumerState<MessagesScreen> {
+  List<dynamic> _conversations = [];
+  bool _loading = false;
+  String? _error;
+  String? _loadedToken;
+
+  Future<void> _loadConversations(String token) async {
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final rows = await ref.read(apiClientProvider).getConversations(token);
+      if (mounted) {
+        setState(() {
+          _conversations = rows;
+          _loadedToken = token;
+        });
+      }
+    } catch (err) {
+      if (mounted) {
+        setState(() {
+          _error = err.toString();
+          _loadedToken = token;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final auth = ref.watch(authSessionProvider);
     final socketService = ref.read(chatSocketServiceProvider);
 
     if (auth.isAuthenticated && auth.accessToken != null) {
-      socketService.ensureConnected(auth.accessToken!);
-    } else {
-      socketService.disconnect();
+      if (_loadedToken != auth.accessToken) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || auth.accessToken == null) return;
+          socketService.ensureConnected(auth.accessToken!);
+          _loadConversations(auth.accessToken!);
+        });
+      }
+    } else if (_loadedToken != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        socketService.disconnect();
+        setState(() {
+          _loadedToken = null;
+          _conversations = [];
+          _error = null;
+        });
+      });
     }
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Messages', style: TextStyle(fontWeight: FontWeight.w700)),
         actions: [
-          if (auth.isAuthenticated)
+          if (auth.isAuthenticated && auth.accessToken != null) ...[
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Refresh conversations',
+              onPressed: _loading ? null : () => _loadConversations(auth.accessToken!),
+            ),
             StreamBuilder<ChatSocketStatus>(
               stream: socketService.statusStream,
               initialData: socketService.status,
@@ -54,66 +109,73 @@ class MessagesScreen extends ConsumerWidget {
                 );
               },
             ),
+          ],
         ],
       ),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: auth.isAuthenticated
-            ? FutureBuilder<List<dynamic>>(
-                future: ref.read(apiClientProvider).getConversations(auth.accessToken!),
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  if (snapshot.hasError) {
-                    return BookBridgeNoticeBanner(
-                      message: snapshot.error.toString(),
-                      isError: true,
-                    );
-                  }
-                  final convs = snapshot.data ?? [];
-                  if (convs.isEmpty) {
-                    return const Center(
-                      child: Text(
-                        'No conversations yet. Start a chat from any book listing.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: BookBridgeColors.inkMuted),
-                      ),
-                    );
-                  }
-                  return ListView.separated(
-                    itemCount: convs.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (_, idx) {
-                      final item = convs[idx] as Map<String, dynamic>;
-                      final listing = (item['listing'] as Map<String, dynamic>?) ?? {};
-                      final owner = (item['owner'] as Map<String, dynamic>?) ?? {};
-                      final buyer = (item['buyerOrRequester'] as Map<String, dynamic>?) ?? {};
-                      final otherName = item['ownerId'] == auth.user?.id
-                          ? (buyer['name']?.toString() ?? 'Buyer')
-                          : (owner['name']?.toString() ?? 'Seller');
-                      final convId = item['id']?.toString() ?? '';
-                      return Card(
-                        child: ListTile(
-                          leading: const CircleAvatar(child: Icon(Icons.chat_bubble_outline)),
-                          title: Text(listing['title']?.toString() ?? 'Listing Chat'),
-                          subtitle: Text('With $otherName · Tap to open conversation'),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => showModalBottomSheet<void>(
-                            context: context,
-                            isScrollControlled: true,
-                            builder: (_) => _ChatSheet(
-                              conversationId: convId,
-                              title: listing['title']?.toString() ?? 'Conversation',
-                              accessToken: auth.accessToken!,
+            ? _loading && _conversations.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null && _conversations.isEmpty
+                    ? BookBridgeNoticeBanner(message: _error!, isError: true)
+                    : _conversations.isEmpty
+                        ? RefreshIndicator(
+                            onRefresh: () => _loadConversations(auth.accessToken!),
+                            child: ListView(
+                              children: const [
+                                SizedBox(height: 80),
+                                Center(
+                                  child: Text(
+                                    'No conversations yet. Start a chat from any book listing.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(color: BookBridgeColors.inkMuted),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
-                        ),
-                      );
-                    },
-                  );
-                },
-              )
+                          )
+                        : RefreshIndicator(
+                            onRefresh: () => _loadConversations(auth.accessToken!),
+                            child: ListView.separated(
+                              itemCount: _conversations.length,
+                              separatorBuilder: (_, _) => const SizedBox(height: 8),
+                              itemBuilder: (_, idx) {
+                                final item = _conversations[idx] as Map<String, dynamic>;
+                                final listing = (item['listing'] as Map<String, dynamic>?) ?? {};
+                                final owner = (item['owner'] as Map<String, dynamic>?) ?? {};
+                                final buyer = (item['buyerOrRequester'] as Map<String, dynamic>?) ?? {};
+                                final otherName = item['ownerId'] == auth.user?.id
+                                    ? (buyer['name']?.toString() ?? 'Buyer')
+                                    : (owner['name']?.toString() ?? 'Seller');
+                                final convId = item['id']?.toString() ?? '';
+                                return Card(
+                                  child: ListTile(
+                                    leading: const CircleAvatar(child: Icon(Icons.chat_bubble_outline)),
+                                    title: Text(listing['title']?.toString() ?? 'Listing Chat'),
+                                    subtitle: Text('With $otherName · Tap to open conversation'),
+                                    trailing: const Icon(Icons.chevron_right),
+                                    onTap: () async {
+                                      await showModalBottomSheet<void>(
+                                        context: context,
+                                        isScrollControlled: true,
+                                        builder: (_) => _ChatSheet(
+                                          conversationId: convId,
+                                          title: listing['title']?.toString() ?? 'Conversation',
+                                          accessToken: auth.accessToken!,
+                                          currentUserId: auth.user?.id ?? '',
+                                          otherUserName: otherName,
+                                        ),
+                                      );
+                                      if (mounted && auth.accessToken != null) {
+                                        _loadConversations(auth.accessToken!);
+                                      }
+                                    },
+                                  ),
+                                );
+                              },
+                            ),
+                          )
             : Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -148,11 +210,15 @@ class _ChatSheet extends ConsumerStatefulWidget {
     required this.conversationId,
     required this.title,
     required this.accessToken,
+    required this.currentUserId,
+    required this.otherUserName,
   });
 
   final String conversationId;
   final String title;
   final String accessToken;
+  final String currentUserId;
+  final String otherUserName;
 
   @override
   ConsumerState<_ChatSheet> createState() => _ChatSheetState();
@@ -160,6 +226,7 @@ class _ChatSheet extends ConsumerStatefulWidget {
 
 class _ChatSheetState extends ConsumerState<_ChatSheet> {
   final TextEditingController _controller = TextEditingController();
+  late final ChatSocketService _socketService;
   StreamSubscription<Map<String, dynamic>>? _msgSub;
   List<dynamic> _messages = [];
   bool _loading = true;
@@ -168,10 +235,10 @@ class _ChatSheetState extends ConsumerState<_ChatSheet> {
   @override
   void initState() {
     super.initState();
-    final socket = ref.read(chatSocketServiceProvider);
-    socket.ensureConnected(widget.accessToken);
-    socket.joinConversation(widget.conversationId);
-    _msgSub = socket.messageStream.listen((incoming) {
+    _socketService = ref.read(chatSocketServiceProvider);
+    _socketService.ensureConnected(widget.accessToken);
+    _socketService.joinConversation(widget.conversationId);
+    _msgSub = _socketService.messageStream.listen((incoming) {
       if (incoming['conversationId']?.toString() != widget.conversationId) return;
       final incomingId = incoming['id']?.toString();
       if (!mounted) return;
@@ -182,13 +249,14 @@ class _ChatSheetState extends ConsumerState<_ChatSheet> {
           _messages = [..._messages, incoming];
         }
       });
-      socket.markRead(widget.conversationId);
+      _socketService.markRead(widget.conversationId);
     });
     _load();
   }
 
   @override
   void dispose() {
+    _socketService.leaveConversation(widget.conversationId);
     _msgSub?.cancel();
     _controller.dispose();
     super.dispose();
@@ -266,13 +334,19 @@ class _ChatSheetState extends ConsumerState<_ChatSheet> {
                             final msg = _messages[idx] as Map<String, dynamic>;
                             final text =
                                 msg['messageText']?.toString() ?? msg['body']?.toString() ?? '';
+                            final sender = (msg['sender'] as Map<String, dynamic>?) ?? {};
+                            final isMine = widget.currentUserId.isNotEmpty &&
+                                msg['senderId']?.toString() == widget.currentUserId;
+                            final senderName = isMine
+                                ? 'You'
+                                : ((sender['profile'] as Map<String, dynamic>?)?['name'] ??
+                                        sender['name'] ??
+                                        widget.otherUserName)
+                                    .toString();
                             return ListTile(
                               dense: true,
                               title: Text(text),
-                              subtitle: Text(
-                                ((msg['sender'] as Map<String, dynamic>?)?['name'] ?? 'Member')
-                                    .toString(),
-                              ),
+                              subtitle: Text(senderName),
                             );
                           },
                         ),

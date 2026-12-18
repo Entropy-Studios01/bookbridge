@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/image_upload_helper.dart';
 import '../../core/widgets/state_widgets.dart';
 import '../auth/auth_provider.dart';
 
@@ -28,6 +29,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   bool _lookingUpIsbn = false;
   bool _suggesting = false;
   Map<String, dynamic>? _suggestion;
+  final List<PickedImageData> _selectedPhotos = [];
   String? _error;
   String? _notice;
 
@@ -95,13 +97,17 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
       _error = null;
     });
     try {
-      final res = await ref.read(apiClientProvider).suggestListingMetadata(
-            auth.accessToken!,
-            title: _titleController.text.trim(),
-            author: _authorController.text.trim(),
-            condition: _condition,
-            isbn: _isbnController.text.trim(),
-          );
+      final api = ref.read(apiClientProvider);
+      final authNotifier = ref.read(authSessionProvider.notifier);
+      final res = await authNotifier.runAuthorized(
+        (token) => api.suggestListingMetadata(
+          token,
+          title: _titleController.text.trim(),
+          author: _authorController.text.trim(),
+          condition: _condition,
+          isbn: _isbnController.text.trim(),
+        ),
+      );
       if (res['suggestedSubject'] != null && _subjectController.text.trim().isEmpty) {
         _subjectController.text = res['suggestedSubject'].toString();
       }
@@ -146,7 +152,25 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
         'state': _stateController.text.trim(),
         if (_listingType == 'SALE') 'priceInr': int.parse(_priceController.text.trim()),
       };
-      final created = await ref.read(apiClientProvider).createListing(auth.accessToken!, payload);
+      final api = ref.read(apiClientProvider);
+      final authNotifier = ref.read(authSessionProvider.notifier);
+      final created = await authNotifier.runAuthorized(
+        (token) => api.createListing(token, payload),
+      );
+      for (final photo in _selectedPhotos) {
+        try {
+          await authNotifier.runAuthorized(
+            (token) => api.uploadListingImage(
+              token,
+              created.id,
+              bytes: photo.bytes,
+              filename: photo.filename,
+            ),
+          );
+        } catch (_) {
+          // Photo upload can be retried from Edit Listing if one fails.
+        }
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Book listing published!')),
@@ -202,7 +226,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                 Expanded(
                   child: TextFormField(
                     controller: _isbnController,
-                    decoration: const InputDecoration(labelText: 'ISBN-10 or ISBN-13 (optional)'),
+                    decoration: const InputDecoration(labelText: 'ISBN-10 / ISBN-13 (opt.)'),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -325,6 +349,76 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
               decoration: const InputDecoration(labelText: 'Description & Condition Notes *'),
               validator: (v) =>
                   v == null || v.trim().length < 10 ? 'Enter at least 10 characters' : null,
+            ),
+            const SizedBox(height: 14),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Book Photos (${_selectedPhotos.length}/6)',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        TextButton.icon(
+                          onPressed: _submitting || _selectedPhotos.length >= 6
+                              ? null
+                              : () async {
+                                  final picked = await ImageUploadHelper.showSourcePicker(context);
+                                  if (picked != null && mounted) {
+                                    setState(() => _selectedPhotos.add(picked));
+                                  }
+                                },
+                          icon: const Icon(Icons.add_a_photo_outlined, size: 16),
+                          label: const Text('Add Photo'),
+                        ),
+                      ],
+                    ),
+                    if (_selectedPhotos.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 92,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: _selectedPhotos.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 8),
+                          itemBuilder: (_, idx) => Stack(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.memory(
+                                  _selectedPhotos[idx].bytes,
+                                  width: 76,
+                                  height: 92,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                              Positioned(
+                                top: 2,
+                                right: 2,
+                                child: InkWell(
+                                  onTap: _submitting
+                                      ? null
+                                      : () => setState(() => _selectedPhotos.removeAt(idx)),
+                                  child: const CircleAvatar(
+                                    radius: 11,
+                                    backgroundColor: Colors.black54,
+                                    child: Icon(Icons.close, size: 12, color: Colors.white),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
             const SizedBox(height: 18),
             FilledButton(

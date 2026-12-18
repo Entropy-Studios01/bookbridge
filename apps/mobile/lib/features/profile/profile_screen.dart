@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/config/app_config.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/state_widgets.dart';
@@ -16,15 +17,12 @@ class ProfileScreen extends ConsumerStatefulWidget {
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Map<String, dynamic>? _dashboard;
   List<dynamic> _requests = [];
+  List<ListingModel> _myListings = [];
   List<ListingModel> _recent = [];
   List<dynamic> _wishlist = [];
   List<dynamic> _notifications = [];
   List<dynamic> _verifications = [];
   List<dynamic> _colleges = [];
-  String? _selectedCollegeId;
-  final _studentEmailController = TextEditingController();
-  final _enrollmentController = TextEditingController();
-  bool _submittingVerification = false;
   bool _loading = false;
   String? _loadedToken;
 
@@ -32,13 +30,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   void initState() {
     super.initState();
     _loadColleges();
-  }
-
-  @override
-  void dispose() {
-    _studentEmailController.dispose();
-    _enrollmentController.dispose();
-    super.dispose();
   }
 
   Future<void> _loadColleges() async {
@@ -55,23 +46,29 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     setState(() => _loading = true);
     try {
       final api = ref.read(apiClientProvider);
-      final results = await Future.wait([
-        api.getMyDashboard(token),
-        api.getMyRequests(token),
-        api.getRecentlyViewed(token),
-        api.getWishlist(token),
-        api.getNotifications(token),
-        api.getMyStudentVerifications(token),
-      ]);
+      final authNotifier = ref.read(authSessionProvider.notifier);
+      final results = await authNotifier.runAuthorized(
+        (freshToken) => Future.wait([
+          api.getMyDashboard(freshToken),
+          api.getMyRequests(freshToken),
+          api.getMyListings(freshToken),
+          api.getRecentlyViewed(freshToken),
+          api.getWishlist(freshToken),
+          api.getNotifications(freshToken),
+          api.getMyStudentVerifications(freshToken),
+        ]),
+      );
       if (mounted) {
+        final activeToken = ref.read(authSessionProvider).accessToken ?? token;
         setState(() {
           _dashboard = results[0] as Map<String, dynamic>;
           _requests = results[1] as List<dynamic>;
-          _recent = results[2] as List<ListingModel>;
-          _wishlist = results[3] as List<dynamic>;
-          _notifications = results[4] as List<dynamic>;
-          _verifications = results[5] as List<dynamic>;
-          _loadedToken = token;
+          _myListings = results[2] as List<ListingModel>;
+          _recent = results[3] as List<ListingModel>;
+          _wishlist = results[4] as List<dynamic>;
+          _notifications = results[5] as List<dynamic>;
+          _verifications = results[6] as List<dynamic>;
+          _loadedToken = activeToken;
         });
       }
     } catch (_) {
@@ -83,13 +80,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   Future<void> _updateOrderStatus(String token, String orderId, String status) async {
     try {
-      await ref.read(apiClientProvider).updateOrderStatus(token, orderId, status);
+      await ref.read(authSessionProvider.notifier).runAuthorized(
+            (freshToken) => ref.read(apiClientProvider).updateOrderStatus(freshToken, orderId, status),
+          );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Request updated to $status')),
         );
       }
-      await _loadMemberData(token);
+      await _loadMemberData(ref.read(authSessionProvider).accessToken ?? token);
     } catch (err) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err.toString())));
@@ -99,8 +98,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   Future<void> _removeWishlist(String token, String listingId) async {
     try {
-      await ref.read(apiClientProvider).removeFromWishlist(token, listingId);
-      await _loadMemberData(token);
+      await ref.read(authSessionProvider.notifier).runAuthorized(
+            (freshToken) => ref.read(apiClientProvider).removeFromWishlist(freshToken, listingId),
+          );
+      await _loadMemberData(ref.read(authSessionProvider).accessToken ?? token);
     } catch (err) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err.toString())));
@@ -110,8 +111,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   Future<void> _markNotificationRead(String token, String notificationId) async {
     try {
-      await ref.read(apiClientProvider).markNotificationRead(token, notificationId);
-      await _loadMemberData(token);
+      await ref.read(authSessionProvider.notifier).runAuthorized(
+            (freshToken) =>
+                ref.read(apiClientProvider).markNotificationRead(freshToken, notificationId),
+          );
+      await _loadMemberData(ref.read(authSessionProvider).accessToken ?? token);
     } catch (_) {
       // Non-critical UI refresh error.
     }
@@ -119,8 +123,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   Future<void> _markAllNotificationsRead(String token) async {
     try {
-      await ref.read(apiClientProvider).markAllNotificationsRead(token);
-      await _loadMemberData(token);
+      await ref.read(authSessionProvider.notifier).runAuthorized(
+            (freshToken) => ref.read(apiClientProvider).markAllNotificationsRead(freshToken),
+          );
+      await _loadMemberData(ref.read(authSessionProvider).accessToken ?? token);
     } catch (_) {
       // Non-critical UI refresh error.
     }
@@ -129,38 +135,38 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Future<void> _submitOrderReview(String token, String orderId) async {
     int rating = 5;
     final commentCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Leave Review'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<int>(
-                initialValue: rating,
-                decoration: const InputDecoration(labelText: 'Rating'),
-                items: [5, 4, 3, 2, 1]
-                    .map((n) => DropdownMenuItem(value: n, child: Text('$n Stars')))
-                    .toList(),
-                onChanged: (val) => setDialogState(() => rating = val ?? 5),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: commentCtrl,
-                decoration: const InputDecoration(labelText: 'Comment (optional)'),
-              ),
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Text('Leave Review'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<int>(
+                  initialValue: rating,
+                  decoration: const InputDecoration(labelText: 'Rating'),
+                  items: [5, 4, 3, 2, 1]
+                      .map((n) => DropdownMenuItem(value: n, child: Text('$n Stars')))
+                      .toList(),
+                  onChanged: (val) => setDialogState(() => rating = val ?? 5),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: commentCtrl,
+                  decoration: const InputDecoration(labelText: 'Comment (optional)'),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Publish')),
             ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Publish')),
-          ],
         ),
-      ),
-    );
-    if (ok != true) return;
-    try {
+      );
+      if (ok != true) return;
       await ref.read(apiClientProvider).submitReview(
             token,
             orderRequestId: orderId,
@@ -176,33 +182,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err.toString())));
       }
-    }
-  }
-
-  Future<void> _submitVerification(String token) async {
-    if (_submittingVerification) return;
-    setState(() => _submittingVerification = true);
-    try {
-      await ref.read(apiClientProvider).submitStudentVerification(
-            token,
-            collegeId: _selectedCollegeId,
-            studentEmail: _studentEmailController.text,
-            enrollmentNumber: _enrollmentController.text,
-          );
-      _studentEmailController.clear();
-      _enrollmentController.clear();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Student verification submitted for moderator review')),
-        );
-      }
-      await _loadMemberData(token);
-    } catch (err) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err.toString())));
-      }
     } finally {
-      if (mounted) setState(() => _submittingVerification = false);
+      commentCtrl.dispose();
     }
   }
 
@@ -283,13 +264,56 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   children: [
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: const CircleAvatar(child: Icon(Icons.person)),
+                      leading: CircleAvatar(
+                        radius: 26,
+                        backgroundColor: BookBridgeColors.forestTealLight,
+                        backgroundImage: AppConfig.resolveMediaUrl(auth.user!.avatarUrl) != null
+                            ? NetworkImage(AppConfig.resolveMediaUrl(auth.user!.avatarUrl)!)
+                            : null,
+                        child: AppConfig.resolveMediaUrl(auth.user!.avatarUrl) == null
+                            ? const Icon(Icons.person, color: BookBridgeColors.forestTeal)
+                            : null,
+                      ),
                       title: Text(
                         auth.user!.name,
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
-                      subtitle: Text(auth.user!.email),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(auth.user!.email),
+                          if ((auth.user!.city ?? '').isNotEmpty ||
+                              (auth.user!.state ?? '').isNotEmpty)
+                            Text(
+                              [auth.user!.city, auth.user!.state]
+                                  .where((s) => s != null && s.trim().isNotEmpty)
+                                  .join(', '),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: BookBridgeColors.inkMuted,
+                              ),
+                            ),
+                        ],
+                      ),
+                      trailing: OutlinedButton.icon(
+                        key: const ValueKey('edit_profile_button'),
+                        onPressed: () async {
+                          final changed = await context.push<bool>('/profile/edit');
+                          if (changed == true && mounted && auth.accessToken != null) {
+                            await _loadMemberData(auth.accessToken!);
+                          }
+                        },
+                        icon: const Icon(Icons.edit_outlined, size: 16),
+                        label: const Text('Edit'),
+                      ),
                     ),
+                    if ((auth.user!.bio ?? '').isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        auth.user!.bio!,
+                        style: const TextStyle(fontSize: 13, color: BookBridgeColors.inkPrimary),
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 6,
@@ -367,7 +391,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           title: Text(listing['title']?.toString() ?? 'Order'),
                           subtitle: Text('Status: $status'),
                           trailing: Text(
-                            order['agreedPriceInr'] != null ? '₹${order['agreedPriceInr']}' : 'Free',
+                            (order['totalAmountInr'] ?? order['agreedPriceInr']) != null
+                                ? '₹${order['totalAmountInr'] ?? order['agreedPriceInr']}'
+                                : 'Free',
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                         ),
@@ -475,6 +501,66 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               }),
             ],
             const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'My Book Listings',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+                TextButton(
+                  key: const ValueKey('manage_my_listings_button'),
+                  onPressed: () async {
+                    await context.push('/my-listings');
+                    if (mounted && auth.accessToken != null) {
+                      await _loadMemberData(auth.accessToken!);
+                    }
+                  },
+                  child: Text('Manage (${_myListings.length})'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            if (_myListings.isEmpty)
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.menu_book_outlined, color: BookBridgeColors.forestTeal),
+                  title: const Text('No listings published yet'),
+                  subtitle: const Text('Sell, donate, or exchange a book with your campus.'),
+                  trailing: TextButton(
+                    onPressed: () => context.go('/sell'),
+                    child: const Text('List'),
+                  ),
+                ),
+              )
+            else
+              ..._myListings.take(3).map(
+                    (item) => Card(
+                      child: ListTile(
+                        title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(
+                          '${item.status} · ${item.listingType == 'SALE' ? '₹${item.priceInr ?? 0}' : item.listingType}',
+                        ),
+                        onTap: () async {
+                          await context.push('/listings/${item.id}');
+                          if (mounted && auth.accessToken != null) {
+                            await _loadMemberData(auth.accessToken!);
+                          }
+                        },
+                        trailing: IconButton(
+                          icon: const Icon(Icons.edit_outlined),
+                          tooltip: 'Edit listing',
+                          onPressed: () async {
+                            final changed = await context.push<bool>('/listings/${item.id}/edit');
+                            if (changed == true && mounted && auth.accessToken != null) {
+                              await _loadMemberData(auth.accessToken!);
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+            const SizedBox(height: 16),
             const Text(
               'Student & Campus Verification',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
@@ -486,51 +572,49 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (_verifications.isNotEmpty) ...[
-                      Text(
-                        'Latest Status: ${(_verifications.first as Map<String, dynamic>)['status'] ?? 'PENDING'}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: BookBridgeColors.forestTeal,
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Campus Trust Status',
+                          style: TextStyle(fontWeight: FontWeight.w700),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                    if (_colleges.isNotEmpty) ...[
-                      DropdownButtonFormField<String?>(
-                        initialValue: _selectedCollegeId,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'College / University'),
-                        items: [
-                          const DropdownMenuItem<String?>(value: null, child: Text('Select campus')),
-                          ..._colleges.map((row) {
-                            final c = row as Map<String, dynamic>;
-                            return DropdownMenuItem<String?>(
-                              value: c['id']?.toString(),
-                              child: Text(c['name']?.toString() ?? 'Campus'),
-                            );
-                          }),
-                        ],
-                        onChanged: (v) => setState(() => _selectedCollegeId = v),
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                    TextField(
-                      controller: _studentEmailController,
-                      decoration: const InputDecoration(labelText: 'College Email (.edu / .ac.in)'),
+                        Chip(
+                          label: Text(
+                            _verifications.isEmpty
+                                ? 'NOT SUBMITTED'
+                                : ((_verifications.first as Map<String, dynamic>)['status']
+                                        ?.toString() ??
+                                    'PENDING'),
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _enrollmentController,
-                      decoration: const InputDecoration(labelText: 'Enrollment / Roll Number'),
+                    const SizedBox(height: 6),
+                    Text(
+                      _verifications.isEmpty
+                          ? 'Upload your student ID card photo, college email, or enrollment number.'
+                          : ((_verifications.first as Map<String, dynamic>)['reviewNote']
+                                      ?.toString() ??
+                                  'View your submitted verification status and uploaded ID card.'),
+                      style: const TextStyle(fontSize: 12.5, color: BookBridgeColors.inkMuted),
                     ),
                     const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: _submittingVerification
-                          ? null
-                          : () => _submitVerification(auth.accessToken!),
-                      child: Text(
-                        _submittingVerification ? 'Submitting...' : 'Submit Campus Verification',
+                    FilledButton.icon(
+                      key: const ValueKey('open_verification_button'),
+                      onPressed: () async {
+                        await context.push('/profile/verification');
+                        if (mounted && auth.accessToken != null) {
+                          await _loadMemberData(auth.accessToken!);
+                        }
+                      },
+                      icon: const Icon(Icons.badge_outlined, size: 18),
+                      label: Text(
+                        _verifications.isEmpty
+                            ? 'Upload Student ID & Verify'
+                            : 'View Status / Upload ID',
                       ),
                     ),
                   ],
@@ -560,6 +644,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 _loadedToken = null;
                 _dashboard = null;
                 _requests = [];
+                _myListings = [];
                 _recent = [];
                 _wishlist = [];
                 _notifications = [];
