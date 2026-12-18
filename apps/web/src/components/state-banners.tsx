@@ -1,21 +1,22 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, BookOpen, CheckCircle2, Database, Loader2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Database, Loader2 } from 'lucide-react';
 import { bookbridgeApi } from '@/lib/api-client';
 import type { HealthReadiness } from '@/lib/types';
+import { EmptyScene, type EmptySceneVariant } from './bookbridge-illustrations';
 
 export function LoadingCards({ count = 6 }: { count?: number }) {
   return (
     <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
       {Array.from({ length: count }).map((_, idx) => (
-        <div key={idx} className="bookbridge-card animate-pulse overflow-hidden p-4">
-          <div className="h-44 rounded-lg bg-paper-200" />
-          <div className="mt-4 h-4 w-3/4 rounded bg-paper-200" />
-          <div className="mt-2 h-3 w-1/2 rounded bg-paper-100" />
+        <div key={idx} className="bookbridge-card overflow-hidden p-4">
+          <div className="h-44 rounded-lg bb-shimmer" />
+          <div className="mt-4 h-4 w-3/4 rounded bb-shimmer" />
+          <div className="mt-2 h-3 w-1/2 rounded bb-shimmer" />
           <div className="mt-4 flex justify-between">
-            <div className="h-5 w-20 rounded bg-paper-200" />
-            <div className="h-5 w-16 rounded bg-paper-100" />
+            <div className="h-5 w-20 rounded bb-shimmer" />
+            <div className="h-5 w-16 rounded bb-shimmer" />
           </div>
         </div>
       ))}
@@ -36,17 +37,17 @@ export function EmptyState({
   title,
   description,
   action,
+  variant = 'books',
 }: {
   title: string;
   description: string;
   action?: React.ReactNode;
+  variant?: EmptySceneVariant;
 }) {
   return (
-    <div className="bookbridge-card flex flex-col items-center justify-center px-6 py-14 text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand-600">
-        <BookOpen className="h-6 w-6" />
-      </div>
-      <h3 className="mt-4 font-serif text-xl font-semibold text-ink-900">{title}</h3>
+    <div className="bookbridge-card bb-fade-up flex flex-col items-center justify-center bg-gradient-to-b from-white to-paper-50/70 px-6 py-12 text-center">
+      <EmptyScene variant={variant} className="h-28 w-40" />
+      <h3 className="mt-3 font-serif text-xl font-semibold text-ink-900">{title}</h3>
       <p className="mt-2 max-w-md text-sm leading-relaxed text-ink-500">{description}</p>
       {action ? <div className="mt-6">{action}</div> : null}
     </div>
@@ -57,7 +58,7 @@ export function ErrorBanner({ message }: { message: string }) {
   return (
     <div
       role="alert"
-      className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900"
+      className="bb-fade-up flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900"
     >
       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
       <span>{message}</span>
@@ -69,7 +70,7 @@ export function SuccessBanner({ message }: { message: string }) {
   return (
     <div
       role="status"
-      className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+      className="bb-fade-up flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
     >
       <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
       <span>{message}</span>

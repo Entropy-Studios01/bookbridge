@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   BookOpen,
   Heart,
@@ -20,8 +20,16 @@ import { useAuth } from './auth-provider';
 export function SiteHeader() {
   const { user, logout } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const navLinkClass = (active: boolean) =>
+    `relative py-1 transition-colors hover:text-brand-600 ${
+      active
+        ? 'font-semibold text-brand-700 after:absolute after:inset-x-0 after:-bottom-0.5 after:h-0.5 after:rounded-full after:bg-amberwarm-500'
+        : ''
+    }`;
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -31,27 +39,27 @@ export function SiteHeader() {
   };
 
   return (
-    <header className="sticky top-0 z-40 border-b border-paper-200 bg-paper-50/95 backdrop-blur-sm">
+    <header className="sticky top-0 z-40 border-b border-paper-200/90 bg-paper-50/90 shadow-2xs backdrop-blur-md">
       <div className="bookbridge-container flex h-16 items-center justify-between gap-4">
         <div className="flex items-center gap-6">
-          <Link href="/" className="flex items-center gap-2.5 text-ink-900">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-600 text-white">
+          <Link href="/" className="group flex items-center gap-2.5 text-ink-900">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-white shadow-sm transition-transform duration-200 group-hover:scale-105">
               <BookOpen className="h-5 w-5" />
             </span>
             <span className="font-serif text-xl font-bold tracking-tight">BOOKBRIDGE</span>
           </Link>
 
           <nav className="hidden items-center gap-5 text-sm font-medium text-ink-700 lg:flex">
-            <Link href="/browse" className="hover:text-brand-600">
+            <Link href="/browse" className={navLinkClass(pathname === '/browse')}>
               Browse
             </Link>
-            <Link href="/categories" className="hover:text-brand-600">
+            <Link href="/categories" className={navLinkClass(pathname === '/categories')}>
               Categories
             </Link>
-            <Link href="/browse?listingType=DONATION" className="hover:text-brand-600">
+            <Link href="/browse?listingType=DONATION" className="transition-colors hover:text-brand-600">
               Donate
             </Link>
-            <Link href="/browse?listingType=EXCHANGE" className="hover:text-brand-600">
+            <Link href="/browse?listingType=EXCHANGE" className="transition-colors hover:text-brand-600">
               Exchange
             </Link>
           </nav>

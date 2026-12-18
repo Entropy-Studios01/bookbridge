@@ -16,22 +16,132 @@
   }
 }
 
-.bookbridge-container {
-  @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+@keyframes bb-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
 }
 
-.bookbridge-card {
-  @apply rounded-xl border border-paper-200 bg-white shadow-sm transition-shadow duration-200;
+@keyframes bb-float-slow {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-4px) rotate(1.5deg);
+  }
 }
 
-.bookbridge-input {
-  @apply w-full rounded-lg border border-paper-300 bg-white px-3.5 py-2.5 text-sm text-ink-900 placeholder:text-ink-500 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20;
+@keyframes bb-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.bookbridge-btn-primary {
-  @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60;
+@keyframes bb-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
 }
 
-.bookbridge-btn-secondary {
-  @apply inline-flex items-center justify-center gap-2 rounded-lg border border-paper-300 bg-white px-4 py-2.5 text-sm font-semibold text-ink-900 transition-colors hover:bg-paper-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60;
+@keyframes bb-heart-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.28);
+  }
+  70% {
+    transform: scale(0.94);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.bb-float {
+  animation: bb-float 4.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.bb-float-slow {
+  animation: bb-float-slow 6.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.bb-fade-up {
+  animation: bb-fade-up 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bb-heart-pop {
+  animation: bb-heart-pop 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bb-shimmer {
+  background: linear-gradient(90deg, #ede6d8 20%, #f8f4ec 50%, #ede6d8 80%);
+  background-size: 200% 100%;
+  animation: bb-shimmer 1.6s ease-in-out infinite;
+}
+
+.bb-paper-grain {
+  background-image: radial-gradient(rgba(19, 78, 74, 0.055) 1px, transparent 0);
+  background-size: 22px 22px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .bb-float,
+  .bb-float-slow,
+  .bb-fade-up,
+  .bb-heart-pop,
+  .bb-shimmer {
+    animation: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@layer components {
+  .bookbridge-container {
+    @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+  }
+
+  .bookbridge-card {
+    @apply rounded-xl border border-paper-200 bg-white shadow-sm transition-all duration-200;
+  }
+
+  .bookbridge-card-interactive {
+    @apply rounded-xl border border-paper-200 bg-white shadow-sm transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-brand-600/35 hover:shadow-md;
+  }
+
+  .bookbridge-input {
+    @apply w-full rounded-lg border border-paper-300 bg-white px-3.5 py-2.5 text-sm text-ink-900 transition-all duration-150 placeholder:text-ink-500 hover:border-ink-300 focus:border-brand-600 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-600/15;
+  }
+
+  .bookbridge-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all duration-150 hover:bg-brand-700 hover:shadow active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .bookbridge-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-paper-300 bg-white px-4 py-2.5 text-sm font-semibold text-ink-900 transition-all duration-150 hover:border-brand-600/30 hover:bg-paper-100 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60;
+  }
 }
