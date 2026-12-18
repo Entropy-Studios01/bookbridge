@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/config/app_config.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/bookbridge_illustrations.dart';
 import '../../core/widgets/state_widgets.dart';
 import '../auth/auth_provider.dart';
 
@@ -259,30 +260,57 @@ class _ListingDetailScreenState extends ConsumerState<ListingDetailScreen> {
                   padding: const EdgeInsets.all(16),
                   children: [
                     if (_listing!.imageUrls.isNotEmpty) ...[
-                      SizedBox(
-                        height: 190,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: _listing!.imageUrls.length,
-                          separatorBuilder: (_, _) => const SizedBox(width: 10),
-                          itemBuilder: (_, idx) => ClipRRect(
-                            borderRadius: BorderRadius.circular(14),
-                            child: Image.network(
-                              AppConfig.resolveMediaUrl(_listing!.imageUrls[idx]) ?? '',
-                              width: 150,
-                              height: 190,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => Container(
+                      BookBridgeFadeSlide(
+                        child: SizedBox(
+                          height: 196,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: _listing!.imageUrls.length,
+                            separatorBuilder: (_, _) => const SizedBox(width: 10),
+                            itemBuilder: (_, idx) => ClipRRect(
+                              borderRadius: BorderRadius.circular(14),
+                              child: Image.network(
+                                AppConfig.resolveMediaUrl(_listing!.imageUrls[idx]) ?? '',
                                 width: 150,
-                                height: 190,
-                                color: BookBridgeColors.forestTealLight,
-                                child: const Icon(Icons.menu_book_outlined, size: 36),
+                                height: 196,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => Container(
+                                  width: 150,
+                                  height: 196,
+                                  color: BookBridgeColors.forestTealLight,
+                                  child: const Icon(Icons.menu_book_outlined, size: 36),
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 14),
+                    ] else ...[
+                      BookBridgeFadeSlide(
+                        child: Container(
+                          height: 140,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [
+                                BookBridgeColors.paperSurface,
+                                BookBridgeColors.forestTealLight,
+                              ],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: BookBridgeColors.paperBorder),
+                          ),
+                          child: const Center(
+                            child: BookBridgeEmptyIllustration(
+                              variant: BookBridgeEmptyVariant.books,
+                              size: 108,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
                     ],
                     Card(
                       child: Padding(

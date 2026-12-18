@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/bookbridge_illustrations.dart';
 import '../../core/widgets/state_widgets.dart';
 import '../auth/auth_provider.dart';
 
@@ -204,10 +205,9 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
-                                Icons.menu_book_outlined,
-                                size: 48,
-                                color: BookBridgeColors.forestTeal,
+                              const BookBridgeEmptyIllustration(
+                                variant: BookBridgeEmptyVariant.search,
+                                size: 108,
                               ),
                               const SizedBox(height: 10),
                               Text(

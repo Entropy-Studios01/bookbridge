@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/bookbridge_illustrations.dart';
 import '../../core/widgets/state_widgets.dart';
 import '../auth/auth_provider.dart';
 import '../health/api_health_provider.dart';
@@ -103,43 +104,58 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
             // Editorial Hero Card
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: BookBridgeColors.forestTeal,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Find your next book.\nGive your old books a new story.',
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                      height: 1.25,
+            BookBridgeFadeSlide(
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF0F3F3C), BookBridgeColors.forestTeal, Color(0xFF0F766E)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: BookBridgeColors.forestTeal.withValues(alpha: 0.22),
+                      blurRadius: 16,
+                      offset: const Offset(0, 8),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Discover affordable textbooks, free donations, and reader-to-reader book swaps.',
-                    style: TextStyle(color: Color(0xFFE6F2F0), fontSize: 13.5, height: 1.4),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: BookBridgeColors.forestTeal,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const BookBridgeLibraryScene(height: 112, darkSurface: true),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Find your next book.\nGive your old books a new story.',
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        height: 1.22,
                       ),
-                      onPressed: () => context.go('/browse'),
-                      icon: const Icon(Icons.search),
-                      label: const Text('Search by Title, Author, ISBN or Exam'),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Discover affordable textbooks, free donations, and reader-to-reader book swaps.',
+                      style: TextStyle(color: Color(0xFFE6F2F0), fontSize: 13.5, height: 1.4),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: BookBridgeColors.forestTeal,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: () => context.go('/browse'),
+                        icon: const Icon(Icons.search),
+                        label: const Text('Search by Title, Author, ISBN or Exam'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 20),

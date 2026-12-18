@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/image_upload_helper.dart';
+import '../../core/widgets/bookbridge_illustrations.dart';
 import '../../core/widgets/state_widgets.dart';
 import '../auth/auth_provider.dart';
 
@@ -494,28 +495,44 @@ class _StatusSummaryCard extends StatelessWidget {
         ),
     };
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: color, size: 28),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
+    return BookBridgeFadeSlide(
+      child: Card(
+        color: status == null
+            ? BookBridgeColors.paperSurface
+            : Colors.white,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            children: [
+              if (status == null) ...[
+                const BookBridgeEmptyIllustration(
+                  variant: BookBridgeEmptyVariant.verification,
+                  size: 88,
+                ),
+                const SizedBox(height: 8),
+              ],
+              Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: TextStyle(fontWeight: FontWeight.w700, color: color)),
-                  const SizedBox(height: 4),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(fontSize: 12.5, color: BookBridgeColors.inkMuted),
+                  Icon(icon, color: color, size: 28),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: TextStyle(fontWeight: FontWeight.w700, color: color)),
+                        const SizedBox(height: 4),
+                        Text(
+                          subtitle,
+                          style: const TextStyle(fontSize: 12.5, color: BookBridgeColors.inkMuted),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

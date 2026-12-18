@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../config/app_config.dart';
 import '../network/api_client.dart';
 import '../theme/app_theme.dart';
+import 'bookbridge_illustrations.dart';
 
 String formatConditionLabel(String condition) {
   switch (condition) {
@@ -55,18 +56,34 @@ class ListingSummaryCard extends StatelessWidget {
             children: [
               if (listing.imageUrls.isNotEmpty) ...[
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                   child: Image.network(
                     AppConfig.resolveMediaUrl(listing.imageUrls.first) ?? '',
-                    width: 68,
-                    height: 92,
+                    width: 72,
+                    height: 96,
                     fit: BoxFit.cover,
                     errorBuilder: (_, _, _) => Container(
-                      width: 68,
-                      height: 92,
-                      color: BookBridgeColors.forestTealLight,
+                      width: 72,
+                      height: 96,
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [BookBridgeColors.forestTealLight, BookBridgeColors.terracottaLight],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                      ),
                       child: const Icon(Icons.menu_book_outlined, color: BookBridgeColors.forestTeal),
                     ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+              ] else ...[
+                Container(
+                  width: 6,
+                  height: 92,
+                  decoration: BoxDecoration(
+                    color: badgeTextColor.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(4),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -174,34 +191,38 @@ class BookBridgeNoticeBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: isError ? const Color(0xFFFEF2F2) : BookBridgeColors.terracottaLight,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: isError ? const Color(0xFFFECACA) : const Color(0xFFFDE68A),
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            isError ? Icons.error_outline : Icons.info_outline,
-            size: 18,
-            color: isError ? const Color(0xFFB91C1C) : BookBridgeColors.terracotta,
+    return BookBridgeFadeSlide(
+      offsetY: 6,
+      duration: const Duration(milliseconds: 220),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isError ? const Color(0xFFFEF2F2) : BookBridgeColors.terracottaLight,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isError ? const Color(0xFFFECACA) : const Color(0xFFFDE68A),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              style: TextStyle(
-                fontSize: 12.5,
-                color: isError ? const Color(0xFF7F1D1D) : BookBridgeColors.inkPrimary,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              isError ? Icons.error_outline : Icons.info_outline,
+              size: 18,
+              color: isError ? const Color(0xFFB91C1C) : BookBridgeColors.terracotta,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: isError ? const Color(0xFF7F1D1D) : BookBridgeColors.inkPrimary,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

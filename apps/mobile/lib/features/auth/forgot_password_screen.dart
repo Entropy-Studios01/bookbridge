@@ -178,6 +178,13 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
             children: [
               _StepHeader(step: _step),
               const SizedBox(height: 16),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 240),
+                switchInCurve: Curves.easeOutCubic,
+                child: Column(
+                  key: ValueKey(_step),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
               if (_error != null) ...[
                 BookBridgeNoticeBanner(message: _error!, isError: true),
                 const SizedBox(height: 12),
@@ -431,6 +438,9 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                     ),
                   ),
                 ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/bookbridge_illustrations.dart';
 import '../../core/widgets/state_widgets.dart';
 import '../auth/auth_provider.dart';
 import 'chat_socket_service.dart';
@@ -124,7 +125,14 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen> {
                             onRefresh: () => _loadConversations(auth.accessToken!),
                             child: ListView(
                               children: const [
-                                SizedBox(height: 80),
+                                SizedBox(height: 44),
+                                Center(
+                                  child: BookBridgeEmptyIllustration(
+                                    variant: BookBridgeEmptyVariant.chat,
+                                    size: 112,
+                                  ),
+                                ),
+                                SizedBox(height: 12),
                                 Center(
                                   child: Text(
                                     'No conversations yet. Start a chat from any book listing.',
@@ -180,7 +188,10 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.lock_outline, size: 48, color: BookBridgeColors.forestTeal),
+                    const BookBridgeEmptyIllustration(
+                      variant: BookBridgeEmptyVariant.chat,
+                      size: 112,
+                    ),
                     const SizedBox(height: 12),
                     const Text(
                       'Sign in to view your messages',
